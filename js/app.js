@@ -60,10 +60,42 @@
     {
       dailyNewLimit: 25,
       masteryStreak: 5,
-      showPhoneticFront: false
+      showPhoneticFront: false,
+      autoPlayOnReveal: false,
+      darkMode: false
     },
     loadJSON(STORAGE_KEY_SETTINGS, {})
   );
+
+  // 累计学习打卡日期记录
+  const STORAGE_KEY_STUDY_DAYS = 'qihang_hb28_days_v1';
+  let studyDays = loadJSON(STORAGE_KEY_STUDY_DAYS, []);
+
+  function applyTheme() {
+    const isDark = !!settings.darkMode;
+    document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
+    const metaTheme = document.getElementById('metaThemeColor');
+    if (metaTheme) metaTheme.setAttribute('content', isDark ? '#1B1012' : '#8E191E');
+    const iconMoon = document.getElementById('iconMoon');
+    const iconSun = document.getElementById('iconSun');
+    if (iconMoon && iconSun) {
+      iconMoon.classList.toggle('hidden', isDark);
+      iconSun.classList.toggle('hidden', !isDark);
+    }
+  }
+
+  function updateStreakPill() {
+    const el = document.getElementById('streakDaysText');
+    if (!el) return;
+    // 若 records 中已有历史 learnedDate / lastReviewDate，自动汇总进打卡日集合
+    const daySet = new Set(Array.isArray(studyDays) ? studyDays : []);
+    for (const r of Object.values(records)) {
+      if (r && r.learnedDate) daySet.add(r.learnedDate);
+      if (r && r.lastReviewDate) daySet.add(r.lastReviewDate);
+    }
+    studyDays = [...daySet].sort();
+    el.textContent = `打卡 ${Math.max(1, studyDays.length)} 天`;
+  }
 
   // 每个单词的学习记录:
   // {
@@ -367,12 +399,13 @@
 
     // 顶部徽章：分频类别 + 单元 + 页码 + 当前卡片类型
     const unitCode = `Unit ${String(wordObj.unit).padStart(2, '0')}`;
-    const pageCode = `P.${String(wordObj.page).padStart(3, '0')}`;
+    const pageNumStr = String(wordObj.page).padStart(3, '0');
+    const pageCode = `P.${pageNumStr}`;
     let kindBadge = '<span class="badge badge-stone">新学词</span>';
     if (currentItem.kind === 'review') {
-      kindBadge = '<span class="badge badge-blue">艾宾浩斯到期复习</span>';
+      kindBadge = '<span class="badge badge-crimson">曲线到期复习</span>';
     } else if (currentItem.kind === 'retry') {
-      kindBadge = '<span class="badge badge-amber">今日错词巩固</span>';
+      kindBadge = '<span class="badge badge-amber">今日巩固</span>';
     } else if (currentItem.kind === 'practice') {
       kindBadge = `<span class="badge badge-stone">${escapeHTML(practiceTitle)}</span>`;
     }
@@ -383,6 +416,11 @@
       ${kindBadge}
     `;
 
+    const frontFooter = document.getElementById('frontPageFooter');
+    const backFooter = document.getElementById('backPageFooter');
+    if (frontFooter) frontFooter.textContent = `· ${pageNumStr} ·`;
+    if (backFooter) backFooter.textContent = `· ${pageNumStr} ·`;
+
     // 艾宾浩斯记忆阶梯点阵
     let dotsHtml = '';
     for (let i = 0; i < targetStreak; i++) {
@@ -390,7 +428,7 @@
       dotsHtml += `<span class="curve-dot ${filled}"></span>`;
     }
     elCardCurveIndicator.innerHTML = `
-      <span>连续答对 ${rec.streak || 0}/${targetStreak}</span>
+      <span>连对 ${rec.streak || 0}/${targetStreak}</span>
       <span class="curve-dots">${dotsHtml}</span>
     `;
 
@@ -417,25 +455,35 @@
     }
   }
 
+  function formatMeaningWithPosPills(raw) {
+    const safe = escapeHTML(raw);
+    return safe.replace(/\b(v|vt|vi|n|a|adj|ad|adv|prep|conj|pron)\./g, '<span class="pos-pill">$1.</span>');
+  }
+
   function renderRevealedDetail(wordObj, rec, currentItem, targetStreak) {
-    // 1. 原书左侧豆绿中文释义栏（含多音多义）
+    // 1. 原书左侧豆绿中文释义栏（含多音多义与词性胶囊）
     elDetailMeaningBox.innerHTML = (wordObj.entries || [])
       .map(entry => `
         <div class="meaning-entry">
           ${entry.phonetic ? `<span class="meaning-phonetic">${escapeHTML(entry.phonetic)}</span>` : ''}
-          <span class="meaning-zh">${escapeHTML(entry.meaning)}</span>
+          <span class="meaning-zh">${formatMeaningWithPosPills(entry.meaning)}</span>
         </div>
       `)
       .join('');
 
-    // 2. 原书词根家族条
+    // 2. 原书回形针词根家族条
     if (wordObj.rootGroup) {
       const siblings = ROOT_SIBLINGS_MAP.get(`${wordObj.unit}::${wordObj.rootGroup}`) || [];
       const chips = siblings
         .map(sw => `<span class="sibling-chip ${sw === wordObj.word ? 'current' : ''}">${escapeHTML(sw)}</span>`)
         .join('');
       elDetailRootBanner.innerHTML = `
-        <span class="root-banner-title">词根串记  ${escapeHTML(wordObj.rootGroup)}</span>
+        <div class="root-banner-head">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M13.2 7.3L7.4 13.1a3.2 3.2 0 0 1-4.5-4.5l6.2-6.2a2.1 2.1 0 0 1 3 3L6.2 11.3a1.1 1.1 0 0 1-1.5-1.5L10.3 4.2"></path>
+          </svg>
+          <span>词根串记  ${escapeHTML(wordObj.rootGroup)}</span>
+        </div>
         <div class="root-siblings">${chips}</div>
       `;
       elDetailRootBanner.classList.remove('hidden');
@@ -479,7 +527,7 @@
     }
     if (wordObj.exam && wordObj.exam.en) {
       rows.push(`
-        <div class="k-row">
+        <div class="k-row k-row-exam">
           <span class="k-tag k-tag-exm">[真]</span>
           <div class="k-body">
             <div class="exam-en">
@@ -515,6 +563,10 @@
     if (isRevealed || sessionQueue.length === 0) return;
     isRevealed = true;
     renderStudyView();
+    if (settings.autoPlayOnReveal) {
+      const w = WORD_MAP.get(sessionQueue[0].id);
+      if (w) speakWord(w.word);
+    }
   }
 
   function handleJudge(action) {
@@ -607,6 +659,12 @@
       dailyLog.completedIds.push(wordId);
       saveJSON(STORAGE_KEY_DAILY, dailyLog);
     }
+    const today = getTodayStr();
+    if (!studyDays.includes(today)) {
+      studyDays.push(today);
+      saveJSON(STORAGE_KEY_STUDY_DAYS, studyDays);
+    }
+    updateStreakPill();
     sessionDoneCount = dailyLog.completedIds.length;
     sessionTotalInitial = sessionDoneCount + sessionQueue.length;
   }
@@ -899,6 +957,8 @@
     document.getElementById('inputDailyLimit').value = settings.dailyNewLimit;
     document.getElementById('selectMasteryStreak').value = String(settings.masteryStreak);
     document.getElementById('chkShowPhoneticFront').checked = !!settings.showPhoneticFront;
+    const elAutoPlay = document.getElementById('chkAutoPlayOnReveal');
+    if (elAutoPlay) elAutoPlay.checked = !!settings.autoPlayOnReveal;
     document.getElementById('inputGistToken').value = syncConfig.token || '';
     document.getElementById('inputGistId').value = syncConfig.gistId || '';
     if (syncConfig.token && syncConfig.gistId) {
@@ -1037,6 +1097,17 @@
     saveJSON(STORAGE_KEY_SETTINGS, settings);
   });
 
+  document.getElementById('chkAutoPlayOnReveal').addEventListener('change', (e) => {
+    settings.autoPlayOnReveal = !!e.target.checked;
+    saveJSON(STORAGE_KEY_SETTINGS, settings);
+  });
+
+  document.getElementById('btnToggleTheme').addEventListener('click', () => {
+    settings.darkMode = !settings.darkMode;
+    saveJSON(STORAGE_KEY_SETTINGS, settings);
+    applyTheme();
+  });
+
   // 导出 / 导入备份
   document.getElementById('btnExportBackup').addEventListener('click', () => {
     const payload = {
@@ -1100,6 +1171,8 @@
   });
 
   // 初始化启动
+  applyTheme();
+  updateStreakPill();
   buildEbbinghausQueue();
   renderStudyView();
   if (syncConfig.token) {
