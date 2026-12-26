@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#FBFBFA" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="红宝书刷词" />
+  <title>启航红宝书 · 艾宾浩斯考研刷词</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-title">启航红宝书 · 分频刷词</span>
+        <span class="brand-sub">28版 · 艾宾浩斯记忆曲线</span>
+      </div>
+      <nav class="nav-tabs" aria-label="主导航">
+        <button class="nav-tab active" data-tab="study" type="button">
+          今日刷词
+          <span class="nav-count" id="navDueCount">0</span>
+        </button>
+        <button class="nav-tab" data-tab="units" type="button">
+          40单元进度
+        </button>
+        <button class="nav-tab" data-tab="mastered" type="button">
+          已掌握
+          <span class="nav-count" id="navMasteredCount">0</span>
+        </button>
+        <button class="nav-tab" data-tab="settings" type="button">
+          计划设置
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="main-wrap">
+    <!-- ==================== 视图 1：今日刷词（默认页） ==================== -->
+    <section id="view-study">
+      <div class="status-strip">
+        <div class="stat-cell">
+          <div class="stat-label">
+            <span>今日待复习（曲线到期）</span>
+          </div>
+          <div class="stat-val accent-blue" id="statReviewLeft">0</div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-label">
+            <span>今日新词剩余</span>
+            <span id="statDailyQuotaLabel" style="font-family: var(--font-mono);">目标 20</span>
+          </div>
+          <div class="stat-val" id="statNewLeft">0</div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-label">
+            <span>当前推进单元</span>
+          </div>
+          <div class="stat-val" id="statCurrentUnit">Unit 01</div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-label">
+            <span>累计已掌握（不再推送）</span>
+          </div>
+          <div class="stat-val accent-sage" id="statMasteredTotal">0</div>
+        </div>
+      </div>
+
+      <div class="session-progress-wrap" id="sessionProgressWrap">
+        <div class="session-progress-track">
+          <div class="session-progress-fill" id="sessionProgressFill"></div>
+        </div>
+        <div class="session-progress-text" id="sessionProgressText">今日进度 0 / 0</div>
+      </div>
+
+      <!-- 刷词卡片主体：未展开时点击整张卡片（或屏幕空白舞台）即可显示原书解析 -->
+      <article class="flashcard unrevealed" id="flashcard" tabindex="0" aria-label="单词记忆卡片">
+        <div class="card-meta-bar">
+          <div class="meta-badges" id="cardMetaBadges"></div>
+          <div class="curve-indicator" id="cardCurveIndicator"></div>
+        </div>
+
+        <div class="word-hero">
+          <div class="word-title-row">
+            <h1 class="word-text" id="cardWordText">precede</h1>
+            <button class="audio-btn" id="btnPlayAudio" type="button" title="播放单词发音 (快捷键 P)">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="3 6 6.5 6 10.5 2.5 10.5 13.5 6.5 10 3 10 3 6"></polygon>
+                <path d="M13 5.5a3.8 3.8 0 0 1 0 5"></path>
+              </svg>
+              <span>发音</span>
+            </button>
+          </div>
+          <div class="phonetic-preview" id="cardPhoneticPreview"></div>
+        </div>
+
+        <!-- 默想态底部提示 -->
+        <div class="reveal-prompt" id="revealPrompt">
+          先在心里默想中文词义与词根，<strong>点击卡片任意位置</strong>（或按 <kbd class="kbd">Space</kbd> 空格键）展开原书完整解析
+        </div>
+
+        <!-- 展开态：原书全部知识模块 -->
+        <div class="book-detail hidden" id="bookDetail">
+          <div class="meaning-box" id="detailMeaningBox"></div>
+          <div class="root-banner hidden" id="detailRootBanner"></div>
+          <div class="knowledge-list" id="detailKnowledgeList"></div>
+        </div>
+
+        <!-- 展开态底部：艾宾浩斯反馈按钮 -->
+        <div class="judge-bar hidden" id="judgeBar">
+          <div class="judge-actions">
+            <button class="btn-judge btn-forgot" id="btnForgot" type="button">
+              <span class="btn-judge-title">没想起来 <kbd class="kbd">1</kbd></span>
+              <span class="btn-judge-sub" id="subForgot">重置曲线 · 今日重现</span>
+            </button>
+            <button class="btn-judge btn-vague" id="btnVague" type="button">
+              <span class="btn-judge-title">有点模糊 <kbd class="kbd">2</kbd></span>
+              <span class="btn-judge-sub" id="subVague">保持阶段 · 稍后巩固</span>
+            </button>
+            <button class="btn-judge btn-know" id="btnKnow" type="button">
+              <span class="btn-judge-title">想出来了 <kbd class="kbd">3</kbd></span>
+              <span class="btn-judge-sub" id="subKnow">进入下一记忆周期</span>
+            </button>
+          </div>
+          <button class="btn-master-now" id="btnMasterNow" type="button" title="太熟了，直接移入已掌握词库，不再推送 (快捷键 M)">
+            直接已掌握 <kbd class="kbd">M</kbd>
+          </button>
+        </div>
+      </article>
+
+      <!-- 今日任务全部完成面板 -->
+      <div class="done-panel hidden" id="donePanel">
+        <span class="badge badge-sage">今日艾宾浩斯计划已达成</span>
+        <h2 class="done-title" id="doneTitle">今日复习与新词任务已全部清零</h2>
+        <p class="done-desc" id="doneDesc"></p>
+        <div class="preset-group" style="margin-top: 8px;">
+          <button class="btn-primary" id="btnExtraTen" type="button">顺延再学 10 个新词</button>
+          <button class="btn-secondary" id="btnFreePractice" type="button">随机抽查已学词（不改曲线）</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 视图 2：40单元全局进度 ==================== -->
+    <section id="view-units" class="hidden">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">全书 40 单元推进蓝图</h2>
+          <p class="section-sub">严格按《28版启航红宝书》单元顺序向后推送新词；点击已导入单元可查看整单元原书词表或专项自测</p>
+        </div>
+        <span class="badge badge-sage" id="importedSummaryBadge">已导入 86 词</span>
+      </div>
+
+      <div id="unitsRoadmapContainer"></div>
+
+      <!-- 某单元词表详情展开区 -->
+      <div id="unitDetailDrawer" class="hidden" style="margin-top: 28px;">
+        <div class="section-header">
+          <div>
+            <h3 class="section-title" id="unitDrawerTitle">Unit 01 词表</h3>
+            <p class="section-sub" id="unitDrawerSub"></p>
+          </div>
+          <div class="preset-group">
+            <button class="btn-primary" id="btnPracticeThisUnit" type="button">单独抽查本单元</button>
+            <button class="btn-secondary" id="btnCloseUnitDrawer" type="button">收起词表</button>
+          </div>
+        </div>
+        <div class="word-table-card" id="unitDrawerList"></div>
+      </div>
+    </section>
+
+    <!-- ==================== 视图 3：已掌握词库（不再推送） ==================== -->
+    <section id="view-mastered" class="hidden">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">已掌握单词库</h2>
+          <p class="section-sub" id="masteredRuleDesc">按艾宾浩斯记忆曲线连续答对达标后自动移入此处，日常不再重复推送；如需重背可随时恢复</p>
+        </div>
+      </div>
+
+      <div class="filter-bar">
+        <input type="search" id="masteredSearchInput" class="search-input" placeholder="搜索已掌握的英文单词或中文释义..." />
+      </div>
+
+      <div class="word-table-card" id="masteredListContainer"></div>
+    </section>
+
+    <!-- ==================== 视图 4：计划与记忆曲线设置 ==================== -->
+    <section id="view-settings" class="hidden">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">每日计划与艾宾浩斯参数</h2>
+          <p class="section-sub">所有学习记录实时保存在本地浏览器中，后续追加新单元词库不会覆盖你的记忆进度</p>
+        </div>
+      </div>
+
+      <div class="settings-card">
+        <div class="setting-row">
+          <div class="setting-info">
+            <h3>每日新学单词数量</h3>
+            <p>每天除艾宾浩斯到期复习词外，按 Unit 01 → Unit 40 顺序依次新增学习的单词数（修改后当天立即生效）</p>
+          </div>
+          <div class="preset-group">
+            <button class="btn-secondary quota-preset" data-val="15" type="button">15</button>
+            <button class="btn-secondary quota-preset" data-val="25" type="button">25</button>
+            <button class="btn-secondary quota-preset" data-val="40" type="button">40</button>
+            <button class="btn-secondary quota-preset" data-val="60" type="button">60</button>
+            <input type="number" id="inputDailyLimit" class="number-input" min="1" max="500" value="25" aria-label="每日新学单词数量" />
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <h3>判定为「已掌握」所需的连续答对次数</h3>
+            <p>遵循艾宾浩斯复习周期（1天 → 2天 → 4天 → 7天 → 15天 → 30天）。连续答对达到设定次数后自动归入「已掌握」，不再推送；中途答错则连续次数清零重计</p>
+          </div>
+          <div class="preset-group">
+            <select id="selectMasteryStreak" class="search-input" style="min-width: 240px;" aria-label="连续答对次数">
+              <option value="3">连续 3 次答对（初识 + 1天 + 2天）</option>
+              <option value="4">连续 4 次答对（至第 4 天周期）</option>
+              <option value="5">连续 5 次答对（至第 7 天周期 · 推荐）</option>
+              <option value="6">连续 6 次答对（至第 15 天周期 · 严苛）</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <h3>默想阶段显示音标</h3>
+            <p>开启后在未点击展开中文前显示音标辅助拼读；关闭则只显示纯英文词头模拟真题裸读</p>
+          </div>
+          <div>
+            <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px;">
+              <input type="checkbox" id="chkShowPhoneticFront" />
+              <span>默想时显示音标</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <h3>多设备云同步（手机 ↔ 电脑 · 可选）</h3>
+            <p>若仅在一台设备上刷词无需配置。若需手机和电脑实时互通艾宾浩斯进度，可填入勾选了 <code>gist</code> 权限的 GitHub Personal Access Token（仅保存在你本机浏览器，同步至你账号下的私有 Gist）</p>
+            <div id="syncStatusText" style="margin-top: 6px; font-size: 12px; font-family: var(--font-mono); color: var(--sage-text);"></div>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 8px; min-width: 260px;">
+            <input type="password" id="inputGistToken" class="search-input" style="height: 34px;" placeholder="GitHub Token (ghp_...)" autocomplete="off" />
+            <input type="text" id="inputGistId" class="search-input" style="height: 34px; font-family: var(--font-mono); font-size: 12px;" placeholder="Gist ID（首次留空自动创建）" autocomplete="off" />
+            <div class="preset-group">
+              <button class="btn-primary" id="btnSyncPullPush" type="button" style="padding: 7px 14px; font-size: 12.5px;">连接并立即同步</button>
+              <button class="btn-secondary" id="btnClearSync" type="button" style="padding: 7px 12px; font-size: 12.5px;">断开</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-info">
+            <h3>学习进度文件备份与恢复</h3>
+            <p>可导出 JSON 备份文件保存你的艾宾浩斯曲线进度，换浏览器或清理缓存后可一键导回</p>
+          </div>
+          <div class="preset-group">
+            <button class="btn-secondary" id="btnExportBackup" type="button">导出进度备份</button>
+            <button class="btn-secondary" id="btnImportBackup" type="button">导入进度备份</button>
+            <input type="file" id="fileImportBackup" accept=".json" class="hidden" />
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="data/words.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
