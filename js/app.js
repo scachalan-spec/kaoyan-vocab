@@ -600,11 +600,21 @@
   const elBtnQuickNightReview = document.getElementById('btnQuickNightReview');
   const elBtnQuickOpenMistakes = document.getElementById('btnQuickOpenMistakes');
 
+  const elStatusStrip = document.getElementById('statusStrip');
   const elStatReviewLeft = document.getElementById('statReviewLeft');
   const elStatNewLeft = document.getElementById('statNewLeft');
   const elStatDailyQuotaLabel = document.getElementById('statDailyQuotaLabel');
   const elStatCurrentUnit = document.getElementById('statCurrentUnit');
   const elStatMasteredTotal = document.getElementById('statMasteredTotal');
+
+  const elStatInspectorDrawer = document.getElementById('statInspectorDrawer');
+  const elStatInspectorTitle = document.getElementById('statInspectorTitle');
+  const elStatInspectorSub = document.getElementById('statInspectorSub');
+  const elStatInspectorActions = document.getElementById('statInspectorActions');
+  const elStatInspectorPills = document.getElementById('statInspectorPills');
+  const elStatInspectorSearch = document.getElementById('statInspectorSearch');
+  const elBtnToggleInspectorMask = document.getElementById('btnToggleInspectorMask');
+  const elStatInspectorList = document.getElementById('statInspectorList');
 
   const elSessionProgressWrap = document.getElementById('sessionProgressWrap');
   const elSessionProgressFill = document.getElementById('sessionProgressFill');
@@ -739,7 +749,13 @@
     return safe.replace(regex, '<span class="exam-hl">$1</span>');
   }
 
-  // ==================== 渲染今日刷词视图 ====================
+  // ==================== 渲染今日刷词视图 & 四宫格交互检视 ====================
+  let activeStatPanel = null; // 'review' | 'new' | 'unit' | 'mastered' | null
+  let inspectorSubFilter = '';
+  let inspectorUnitNum = null;
+  let inspectorMaskMeanings = false;
+  let inspectorExpandedIds = new Set();
+
   function getActiveUnitNum() {
     const sorted = [...ALL_WORDS].sort((a, b) => (a.unit - b.unit) || (a.page - b.page));
     for (const w of sorted) {
@@ -749,20 +765,90 @@
     return sorted.length ? sorted[sorted.length - 1].unit : 1;
   }
 
+  function computeEbbinghausPlanBuckets() {
+    ensureTodayLog();
+    const today = getTodayStr();
+    const dueWords = [];
+    const dueSet = new Set();
+    const upcomingWords = [];
+    const reviewedTodayWords = [];
+    const startedTodayWords = [];
+
+    if (sessionMode === 'ebbinghaus') {
+      for (const item of sessionQueue) {
+        if (item.kind === 'review' || item.kind === 'retry') {
+          const w = WORD_MAP.get(item.id);
+          if (w && !dueSet.has(w.id)) {
+            dueSet.add(w.id);
+            dueWords.push(w);
+          }
+        }
+      }
+    }
+
+    for (const w of ALL_WORDS) {
+      const rec = records[w.id];
+      if (!rec) continue;
+      if (rec.learnedDate === today) {
+        startedTodayWords.push(w);
+      } else if (rec.lastReviewDate === today) {
+        reviewedTodayWords.push(w);
+      }
+      if (rec.mastered) continue;
+      if (rec.nextReviewDate && rec.nextReviewDate <= today) {
+        if (!dueSet.has(w.id)) {
+          dueSet.add(w.id);
+          dueWords.push(w);
+        }
+      } else if (rec.nextReviewDate && rec.nextReviewDate > today) {
+        upcomingWords.push(w);
+      }
+    }
+
+    upcomingWords.sort((a, b) => {
+      const ra = (records[a.id] && records[a.id].nextReviewDate) || '';
+      const rb = (records[b.id] && records[b.id].nextReviewDate) || '';
+      return ra.localeCompare(rb) || (a.unit - b.unit) || (a.page - b.page);
+    });
+
+    let queuedNewWords = [];
+    if (sessionMode === 'ebbinghaus') {
+      queuedNewWords = sessionQueue
+        .filter(x => x.kind === 'new')
+        .map(x => WORD_MAP.get(x.id))
+        .filter(Boolean);
+    } else {
+      const targetNewToday = Math.max(1, Number(settings.dailyNewLimit) || 25) + (dailyLog.extraQuota || 0);
+      const remainingAllowance = Math.max(0, targetNewToday - startedTodayWords.length);
+      if (remainingAllowance > 0) {
+        const sortedWords = [...ALL_WORDS].sort((a, b) => (a.unit - b.unit) || (a.page - b.page));
+        for (const w of sortedWords) {
+          if (queuedNewWords.length >= remainingAllowance) break;
+          if (!records[w.id]) queuedNewWords.push(w);
+        }
+      }
+    }
+
+    return {
+      dueWords,
+      upcomingWords,
+      reviewedTodayWords,
+      queuedNewWords,
+      startedTodayWords
+    };
+  }
+
   function updateGlobalStats() {
     const masteredCount = ALL_WORDS.filter(w => records[w.id] && records[w.id].mastered).length;
     const todayMistakes = getMistakeEntriesForDate(getTodayStr());
     const todayMistakeTotal = todayMistakes.length;
     const todayMistakePending = todayMistakes.filter(it => !it.entry.reviewedAtNight).length;
 
-    const reviewLeft = sessionMode === 'ebbinghaus'
-      ? sessionQueue.filter(x => x.kind === 'review' || x.kind === 'retry').length
-      : 0;
-    const newLeft = sessionMode === 'ebbinghaus'
-      ? sessionQueue.filter(x => x.kind === 'new').length
-      : 0;
+    const plan = computeEbbinghausPlanBuckets();
+    const reviewLeft = plan.dueWords.length;
+    const newLeft = plan.queuedNewWords.length;
 
-    elNavDueCount.textContent = sessionMode === 'ebbinghaus' ? sessionQueue.length : 0;
+    elNavDueCount.textContent = reviewLeft + newLeft;
     if (elNavMistakeCount) {
       elNavMistakeCount.textContent = todayMistakeTotal;
       elNavMistakeCount.classList.toggle('is-zero', todayMistakeTotal === 0);
@@ -804,6 +890,402 @@
         elBtnQuickNightReview.textContent = todayMistakePending > 0 ? '睡前重刷' : '再刷一遍';
       }
     }
+
+    if (activeStatPanel) {
+      renderStatInspector();
+    }
+  }
+
+  function syncStatCellActiveUI() {
+    if (!elStatusStrip) return;
+    elStatusStrip.querySelectorAll('[data-stat-panel]').forEach(btn => {
+      const isAct = btn.getAttribute('data-stat-panel') === activeStatPanel;
+      btn.classList.toggle('is-active', isAct);
+      btn.setAttribute('aria-expanded', isAct ? 'true' : 'false');
+    });
+  }
+
+  function closeStatPanel() {
+    activeStatPanel = null;
+    if (elStatInspectorDrawer) elStatInspectorDrawer.classList.add('hidden');
+    syncStatCellActiveUI();
+  }
+
+  function openOrToggleStatPanel(kind) {
+    if (activeStatPanel === kind) {
+      closeStatPanel();
+      return;
+    }
+    activeStatPanel = kind;
+    inspectorExpandedIds = new Set();
+    if (elStatInspectorSearch) elStatInspectorSearch.value = '';
+    const plan = computeEbbinghausPlanBuckets();
+
+    if (kind === 'review') {
+      inspectorSubFilter = plan.dueWords.length > 0
+        ? 'due'
+        : (plan.upcomingWords.length > 0 ? 'upcoming' : 'due');
+    } else if (kind === 'new') {
+      inspectorSubFilter = 'all';
+    } else if (kind === 'unit') {
+      inspectorUnitNum = getActiveUnitNum();
+      inspectorSubFilter = 'all';
+    } else if (kind === 'mastered') {
+      const hasMastered = ALL_WORDS.some(w => records[w.id] && records[w.id].mastered);
+      inspectorSubFilter = hasMastered ? 'mastered' : 'mastered';
+    }
+
+    syncStatCellActiveUI();
+    renderStatInspector();
+  }
+
+  function renderInspectorWordDetailHTML(wordObj) {
+    const blocks = [];
+    if (wordObj.rootGroup) {
+      blocks.push(
+        `<div class="inspector-detail-row">` +
+          `<span class="k-tag k-tag-phr">词根</span>` +
+          `<div>${escapeHTML(wordObj.rootGroup)}</div>` +
+        `</div>`
+      );
+    }
+    if (wordObj.memory) {
+      blocks.push(
+        `<div class="inspector-detail-row">` +
+          `<span class="k-tag k-tag-mem">[记]</span>` +
+          `<div>${escapeHTML(wordObj.memory)}</div>` +
+        `</div>`
+      );
+    }
+    if (wordObj.derivatives) {
+      blocks.push(
+        `<div class="inspector-detail-row">` +
+          `<span class="k-tag k-tag-der">[派]</span>` +
+          `<div>${escapeHTML(wordObj.derivatives)}</div>` +
+        `</div>`
+      );
+    }
+    if (wordObj.phrases) {
+      blocks.push(
+        `<div class="inspector-detail-row">` +
+          `<span class="k-tag k-tag-phr">[短]</span>` +
+          `<div>${escapeHTML(wordObj.phrases)}</div>` +
+        `</div>`
+      );
+    }
+    if (wordObj.synonyms) {
+      blocks.push(
+        `<div class="inspector-detail-row">` +
+          `<span class="k-tag k-tag-syn">[近]</span>` +
+          `<div>${escapeHTML(wordObj.synonyms)}</div>` +
+        `</div>`
+      );
+    }
+    if (wordObj.exam && wordObj.exam.en) {
+      const srcTag = wordObj.exam.source
+        ? `<span class="exam-source">${escapeHTML(wordObj.exam.source)}</span>`
+        : '';
+      blocks.push(
+        `<div class="inspector-detail-row">` +
+          `<span class="k-tag k-tag-exm">[真]</span>` +
+          `<div>` +
+            `<div style="font-family: var(--font-word); color: var(--text-primary);">${highlightExamSentence(wordObj.exam.en, wordObj.word)}${srcTag}</div>` +
+            (wordObj.exam.zh ? `<div style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">${escapeHTML(wordObj.exam.zh)}</div>` : '') +
+          `</div>` +
+        `</div>`
+      );
+    }
+    if (!blocks.length) {
+      return `<div class="inspector-detail"><div style="color: var(--text-muted);">该词暂无额外拓展条目</div></div>`;
+    }
+    return `<div class="inspector-detail">${blocks.join('')}</div>`;
+  }
+
+  function buildStatInspectorModel() {
+    const today = getTodayStr();
+    const targetStreak = Math.max(2, Number(settings.masteryStreak) || 5);
+    const plan = computeEbbinghausPlanBuckets();
+
+    if (activeStatPanel === 'review') {
+      const pills = [
+        { key: 'due', label: `当前待复习 (${plan.dueWords.length})` },
+        { key: 'upcoming', label: `未来待到期 (${plan.upcomingWords.length})` },
+        { key: 'done', label: `今日已复习 (${plan.reviewedTodayWords.length})` }
+      ];
+      if (!pills.some(p => p.key === inspectorSubFilter)) inspectorSubFilter = 'due';
+      let items = plan.dueWords;
+      let emptyText = '当前没有到期需复习的单词！你可以点击上方「未来待到期」查看艾宾浩斯排期队列。';
+      if (inspectorSubFilter === 'upcoming') {
+        items = plan.upcomingWords;
+        emptyText = '暂无未来待到期复习词，先去学习今日新词建立记忆周期吧。';
+      } else if (inspectorSubFilter === 'done') {
+        items = plan.reviewedTodayWords;
+        emptyText = '今天还没有已完成的旧词复习记录。';
+      }
+      const actionsHtml =
+        (sessionMode !== 'ebbinghaus' && plan.dueWords.length > 0
+          ? `<button type="button" class="mistake-mini-btn" data-inspector-head-action="back-ebbinghaus">返回今日复习</button>`
+          : '') +
+        `<button type="button" class="mistake-mini-btn" data-inspector-head-action="close">收起 ✕</button>`;
+
+      return {
+        theme: 'review',
+        title: `曲线待复习词表`,
+        sub: `当前到期 ${plan.dueWords.length} 词 · 周期内待到期 ${plan.upcomingWords.length} 词 · 点击任一词条可展开原书 [记][派][短][真] 精讲`,
+        actionsHtml,
+        pillsHtml: pills.map(p =>
+          `<button type="button" class="filter-pill ${inspectorSubFilter === p.key ? 'active' : ''}" data-inspector-pill="${p.key}">${escapeHTML(p.label)}</button>`
+        ).join(''),
+        items,
+        emptyText,
+        badgeForWord(w) {
+          const rec = records[w.id];
+          const inRetry = sessionQueue.some(x => x.id === w.id && x.hadLapseToday);
+          if (inRetry) return `<span class="badge badge-crimson">今日待重现巩固</span>`;
+          if (!rec) return `<span class="badge badge-stone">未学</span>`;
+          if (rec.nextReviewDate && rec.nextReviewDate <= today) {
+            return `<span class="badge badge-crimson">今日到期 · 连对 ${rec.streak || 0}/${targetStreak}</span>`;
+          }
+          return `<span class="badge badge-blue">下次 ${escapeHTML(formatDatePillLabel(rec.nextReviewDate || today))} · 连对 ${rec.streak || 0}/${targetStreak}</span>`;
+        }
+      };
+    }
+
+    if (activeStatPanel === 'new') {
+      const seen = new Set();
+      const allTodayNew = [];
+      for (const w of [...plan.queuedNewWords, ...plan.startedTodayWords]) {
+        if (!seen.has(w.id)) {
+          seen.add(w.id);
+          allTodayNew.push(w);
+        }
+      }
+      const quota = Math.max(1, Number(settings.dailyNewLimit) || 25) + (dailyLog.extraQuota || 0);
+      const pills = [
+        { key: 'all', label: `全部今日新词 (${allTodayNew.length})` },
+        { key: 'queued', label: `待学新词 (${plan.queuedNewWords.length})` },
+        { key: 'started', label: `今日已学 (${plan.startedTodayWords.length})` }
+      ];
+      if (!pills.some(p => p.key === inspectorSubFilter)) inspectorSubFilter = 'all';
+      let items = allTodayNew;
+      let emptyText = '今日新词配额已学完或词库已全部排入复习！可点击右上角「+5 今日新词」继续加学。';
+      if (inspectorSubFilter === 'queued') {
+        items = plan.queuedNewWords;
+        emptyText = '今日待学新词已全部刷完！点上方「今日已学」可回看今天刚学的新词。';
+      } else if (inspectorSubFilter === 'started') {
+        items = plan.startedTodayWords;
+        emptyText = '今天还没有开始学习新词，点击「待学新词」可预览今日即将推送的单词。';
+      }
+
+      const unlearnedTotal = ALL_WORDS.filter(w => !records[w.id]).length;
+      const actionsHtml =
+        (unlearnedTotal > 0
+          ? `<button type="button" class="mistake-mini-btn" data-inspector-head-action="add-five">+5 今日新词</button>`
+          : '') +
+        `<button type="button" class="mistake-mini-btn" data-inspector-head-action="close">收起 ✕</button>`;
+
+      return {
+        theme: 'new',
+        title: `今日新词计划（目标 ${quota} 词）`,
+        sub: `剩余待学 ${plan.queuedNewWords.length} 词 · 今日已学 ${plan.startedTodayWords.length} 词 · 按原书单元与页码顺序依次推进`,
+        actionsHtml,
+        pillsHtml: pills.map(p =>
+          `<button type="button" class="filter-pill ${inspectorSubFilter === p.key ? 'active' : ''}" data-inspector-pill="${p.key}">${escapeHTML(p.label)}</button>`
+        ).join(''),
+        items,
+        emptyText,
+        badgeForWord(w) {
+          const rec = records[w.id];
+          if (!rec) return `<span class="badge badge-sage">今日待推送</span>`;
+          if (rec.mastered) return `<span class="badge badge-amber">今日已标熟</span>`;
+          if (rec.nextReviewDate && rec.nextReviewDate <= today) {
+            return `<span class="badge badge-crimson">今日巩固中</span>`;
+          }
+          return `<span class="badge badge-blue">✓ 今日已学 · 连对 ${rec.streak || 0}/${targetStreak}</span>`;
+        }
+      };
+    }
+
+    if (activeStatPanel === 'unit') {
+      const importedUnits = [...new Set(ALL_WORDS.map(w => w.unit))].sort((a, b) => a - b);
+      const curActiveUnit = getActiveUnitNum();
+      if (!inspectorUnitNum || !importedUnits.includes(inspectorUnitNum)) {
+        inspectorUnitNum = curActiveUnit;
+      }
+      const uWords = ALL_WORDS.filter(w => w.unit === inspectorUnitNum);
+      const unlearned = uWords.filter(w => !records[w.id]);
+      const learning = uWords.filter(w => records[w.id] && !records[w.id].mastered);
+      const mastered = uWords.filter(w => records[w.id] && records[w.id].mastered);
+
+      const pills = [
+        { key: 'all', label: `全部 (${uWords.length})` },
+        { key: 'unlearned', label: `未学 (${unlearned.length})` },
+        { key: 'learning', label: `学习中 (${learning.length})` },
+        { key: 'mastered', label: `已掌握 (${mastered.length})` }
+      ];
+      if (!pills.some(p => p.key === inspectorSubFilter)) inspectorSubFilter = 'all';
+
+      let items = uWords;
+      if (inspectorSubFilter === 'unlearned') items = unlearned;
+      else if (inspectorSubFilter === 'learning') items = learning;
+      else if (inspectorSubFilter === 'mastered') items = mastered;
+
+      const code = String(inspectorUnitNum).padStart(2, '0');
+      const minP = uWords.length ? Math.min(...uWords.map(w => w.page)) : 0;
+      const maxP = uWords.length ? Math.max(...uWords.map(w => w.page)) : 0;
+
+      const unitSwitchHtml = importedUnits.length > 1
+        ? importedUnits.map(uNum => {
+            const uCode = `Unit ${String(uNum).padStart(2, '0')}`;
+            const isCur = uNum === inspectorUnitNum ? 'active' : '';
+            const tag = uNum === curActiveUnit ? ' · 当前' : '';
+            return `<button type="button" class="filter-pill ${isCur}" data-inspector-unit="${uNum}">${uCode}${tag}</button>`;
+          }).join('') + `<span style="color: var(--border-strong); margin: 0 2px;">|</span>`
+        : '';
+
+      const actionsHtml =
+        `<button type="button" class="mistake-mini-btn" data-inspector-head-action="practice-unit">抽查 Unit ${code}</button>` +
+        `<button type="button" class="mistake-mini-btn" data-inspector-head-action="open-units-tab">40单元总览 →</button>` +
+        `<button type="button" class="mistake-mini-btn" data-inspector-head-action="close">收起 ✕</button>`;
+
+      return {
+        theme: 'unit',
+        title: `Unit ${code} 原书词表（P.${String(minP).padStart(3, '0')}–P.${String(maxP).padStart(3, '0')}）`,
+        sub: `本单元共 ${uWords.length} 词 · 未学 ${unlearned.length} · 学习中 ${learning.length} · 已掌握 ${mastered.length}`,
+        actionsHtml,
+        pillsHtml: unitSwitchHtml + pills.map(p =>
+          `<button type="button" class="filter-pill ${inspectorSubFilter === p.key ? 'active' : ''}" data-inspector-pill="${p.key}">${escapeHTML(p.label)}</button>`
+        ).join(''),
+        items,
+        emptyText: '该筛选状态下暂无单词。',
+        badgeForWord(w) {
+          const rec = records[w.id];
+          if (!rec) return `<span class="badge badge-stone">未学</span>`;
+          if (rec.mastered) return `<span class="badge badge-sage">已掌握</span>`;
+          return `<span class="badge badge-blue">连对 ${rec.streak || 0}/${targetStreak} · 下次 ${escapeHTML(formatDatePillLabel(rec.nextReviewDate || today))}</span>`;
+        }
+      };
+    }
+
+    // mastered
+    const masteredWords = ALL_WORDS.filter(w => records[w.id] && records[w.id].mastered);
+    const climbingWords = ALL_WORDS
+      .filter(w => records[w.id] && !records[w.id].mastered && (records[w.id].streak || 0) >= 1)
+      .sort((a, b) => ((records[b.id].streak || 0) - (records[a.id].streak || 0)));
+
+    const pills = [
+      { key: 'mastered', label: `已掌握停推 (${masteredWords.length})` },
+      { key: 'climbing', label: `冲刺中 · 连对≥1 (${climbingWords.length})` }
+    ];
+    if (!pills.some(p => p.key === inspectorSubFilter)) inspectorSubFilter = 'mastered';
+    const items = inspectorSubFilter === 'climbing' ? climbingWords : masteredWords;
+    const emptyText = inspectorSubFilter === 'climbing'
+      ? '暂无处于连对周期中的单词，开始今日刷词后会自动记录。'
+      : `暂无已掌握单词（连续答对满 ${targetStreak} 次或点卡片底部「太熟 · 直接标为已掌握」即归入此处；也可点上方「冲刺中」查看进度）。`;
+
+    const actionsHtml =
+      (masteredWords.length > 0
+        ? `<button type="button" class="mistake-mini-btn" data-inspector-head-action="practice-mastered">抽查熟词</button>`
+        : '') +
+      `<button type="button" class="mistake-mini-btn" data-inspector-head-action="open-mastered-tab">熟词库专页 →</button>` +
+      `<button type="button" class="mistake-mini-btn" data-inspector-head-action="close">收起 ✕</button>`;
+
+    return {
+      theme: 'mastered',
+      title: `已掌握熟词库（日常不再重复推送）`,
+      sub: `累计已掌握 ${masteredWords.length} 词 · 连对冲刺中 ${climbingWords.length} 词 · 支持随时一键恢复推送`,
+      actionsHtml,
+      pillsHtml: pills.map(p =>
+        `<button type="button" class="filter-pill ${inspectorSubFilter === p.key ? 'active' : ''}" data-inspector-pill="${p.key}">${escapeHTML(p.label)}</button>`
+      ).join(''),
+      items,
+      emptyText,
+      isMasteredPanel: true,
+      badgeForWord(w) {
+        const rec = records[w.id];
+        if (rec && rec.mastered) return `<span class="badge badge-amber">已掌握停推</span>`;
+        return `<span class="badge badge-blue">连对 ${(rec && rec.streak) || 0}/${targetStreak}</span>`;
+      }
+    };
+  }
+
+  function renderStatInspectorListOnly(cachedModel = null) {
+    if (!activeStatPanel || !elStatInspectorList) return;
+    const model = cachedModel || buildStatInspectorModel();
+    const q = ((elStatInspectorSearch && elStatInspectorSearch.value) || '').trim().toLowerCase();
+    const filtered = model.items.filter(w => {
+      if (!q) return true;
+      const mStr = (w.entries || []).map(e => e.meaning).join(' ').toLowerCase();
+      return w.word.toLowerCase().includes(q) || mStr.includes(q);
+    });
+
+    if (filtered.length === 0) {
+      elStatInspectorList.innerHTML = `<div class="inspector-empty">${escapeHTML(q ? '没有匹配该搜索词的单词。' : model.emptyText)}</div>`;
+      return;
+    }
+
+    const queueIdSet = new Set(sessionQueue.map(x => x.id));
+    elStatInspectorList.innerHTML = filtered.map((w, idx) => {
+      const ph = (w.entries && w.entries[0] && w.entries[0].phonetic) || '';
+      const unitPage = `U${String(w.unit).padStart(2, '0')}·P.${String(w.page).padStart(3, '0')}`;
+      const meaningHtml = renderInlineMeaningHTML(w);
+      const isExpanded = inspectorExpandedIds.has(w.id);
+      const inQueue = queueIdSet.has(w.id);
+      const rec = records[w.id];
+
+      let extraActionBtn = '';
+      if (model.isMasteredPanel && rec && rec.mastered) {
+        extraActionBtn = `<button type="button" class="mistake-mini-btn" data-inspector-row-action="restore-mastered" data-id="${w.id}">恢复推送</button>`;
+      } else if (model.isMasteredPanel && (!rec || !rec.mastered)) {
+        extraActionBtn = `<button type="button" class="mistake-mini-btn" data-inspector-row-action="mark-mastered" data-id="${w.id}">直接标熟</button>`;
+      } else if (inQueue) {
+        const isCurrentTop = sessionQueue.length > 0 && sessionQueue[0].id === w.id;
+        extraActionBtn = isCurrentTop
+          ? `<span class="badge badge-stone">当前卡片</span>`
+          : `<button type="button" class="mistake-mini-btn" data-inspector-row-action="jump" data-id="${w.id}">优先背它</button>`;
+      } else {
+        extraActionBtn = `<button type="button" class="mistake-mini-btn" data-inspector-row-action="jump" data-id="${w.id}">单测</button>`;
+      }
+
+      return (
+        `<div class="inspector-row-wrap">` +
+          `<div class="inspector-row">` +
+            `<div class="inspector-main" data-inspector-toggle-id="${w.id}" title="点击展开/收起该词红宝书精讲">` +
+              `<span class="inspector-idx">#${String(idx + 1).padStart(2, '0')}</span>` +
+              `<span class="badge badge-stone">${unitPage}</span>` +
+              `<span class="wl-word">${escapeHTML(w.word)}</span>` +
+              (ph ? `<span class="wl-phonetic">${escapeHTML(ph)}</span>` : '') +
+              `<span class="inspector-meaning">${meaningHtml}</span>` +
+            `</div>` +
+            `<div class="inspector-right">` +
+              model.badgeForWord(w) +
+              `<button type="button" class="mistake-mini-btn" data-inspector-row-action="speak" data-word="${escapeHTML(w.word)}">发音</button>` +
+              `<button type="button" class="mistake-mini-btn ${isExpanded ? 'is-cleared' : ''}" data-inspector-row-action="toggle-detail" data-id="${w.id}">${isExpanded ? '收起' : '精讲'}</button>` +
+              extraActionBtn +
+            `</div>` +
+          `</div>` +
+          (isExpanded ? renderInspectorWordDetailHTML(w) : '') +
+        `</div>`
+      );
+    }).join('');
+  }
+
+  function renderStatInspector() {
+    if (!activeStatPanel || !elStatInspectorDrawer) return;
+    syncStatCellActiveUI();
+    const model = buildStatInspectorModel();
+    elStatInspectorDrawer.classList.remove('hidden');
+    elStatInspectorDrawer.setAttribute('data-panel-theme', model.theme);
+    elStatInspectorDrawer.classList.toggle('mask-meanings', inspectorMaskMeanings);
+    if (elBtnToggleInspectorMask) {
+      elBtnToggleInspectorMask.classList.toggle('active', inspectorMaskMeanings);
+      elBtnToggleInspectorMask.textContent = inspectorMaskMeanings ? '显示中文' : '遮住中文';
+    }
+    elStatInspectorTitle.textContent = model.title;
+    elStatInspectorSub.textContent = model.sub;
+    elStatInspectorActions.innerHTML = model.actionsHtml;
+    elStatInspectorPills.innerHTML = model.pillsHtml;
+    renderStatInspectorListOnly(model);
   }
 
   function renderStudyView() {
@@ -1842,6 +2324,7 @@
     if (isRevealed) return;
     if (
       e.target.closest('.status-strip') ||
+      e.target.closest('#statInspectorDrawer') ||
       e.target.closest('#sessionModeBanner') ||
       e.target.closest('#todayMistakeShortcut') ||
       e.target.closest('#btnPlayAudio') ||
@@ -1849,6 +2332,172 @@
     ) return;
     revealCurrentCard();
   });
+
+  // 四宫格仪表盘点击交互（待复习 / 今日新词 / 当前推进 / 已掌握停推）
+  if (elStatusStrip) {
+    elStatusStrip.addEventListener('click', (e) => {
+      const cell = e.target.closest('[data-stat-panel]');
+      if (!cell) return;
+      e.stopPropagation();
+      openOrToggleStatPanel(cell.getAttribute('data-stat-panel'));
+    });
+  }
+
+  if (elStatInspectorSearch) {
+    elStatInspectorSearch.addEventListener('input', () => {
+      renderStatInspectorListOnly();
+    });
+  }
+
+  if (elBtnToggleInspectorMask) {
+    elBtnToggleInspectorMask.addEventListener('click', (e) => {
+      e.stopPropagation();
+      inspectorMaskMeanings = !inspectorMaskMeanings;
+      if (elStatInspectorDrawer) {
+        elStatInspectorDrawer.classList.toggle('mask-meanings', inspectorMaskMeanings);
+      }
+      elBtnToggleInspectorMask.classList.toggle('active', inspectorMaskMeanings);
+      elBtnToggleInspectorMask.textContent = inspectorMaskMeanings ? '显示中文' : '遮住中文';
+    });
+  }
+
+  if (elStatInspectorDrawer) {
+    elStatInspectorDrawer.addEventListener('click', (e) => {
+      e.stopPropagation();
+
+      const pill = e.target.closest('[data-inspector-pill]');
+      if (pill) {
+        inspectorSubFilter = pill.getAttribute('data-inspector-pill') || 'all';
+        renderStatInspector();
+        return;
+      }
+
+      const unitBtn = e.target.closest('[data-inspector-unit]');
+      if (unitBtn) {
+        inspectorUnitNum = Number(unitBtn.getAttribute('data-inspector-unit')) || getActiveUnitNum();
+        renderStatInspector();
+        return;
+      }
+
+      const headAct = e.target.closest('[data-inspector-head-action]');
+      if (headAct) {
+        const act = headAct.getAttribute('data-inspector-head-action');
+        if (act === 'close') {
+          closeStatPanel();
+        } else if (act === 'add-five') {
+          ensureTodayLog();
+          dailyLog.extraQuota = (dailyLog.extraQuota || 0) + 5;
+          saveJSON(STORAGE_KEY_DAILY, dailyLog);
+          buildEbbinghausQueue();
+          renderStudyView();
+        } else if (act === 'back-ebbinghaus') {
+          closeStatPanel();
+          buildEbbinghausQueue();
+          renderStudyView();
+          playCurrentQueueWordIfEnabled();
+        } else if (act === 'practice-unit') {
+          const targetU = inspectorUnitNum || getActiveUnitNum();
+          const uWords = ALL_WORDS.filter(w => w.unit === targetU);
+          closeStatPanel();
+          startPracticeQueue(uWords, `Unit ${String(targetU).padStart(2, '0')} 专项抽查`);
+        } else if (act === 'open-units-tab') {
+          const targetU = inspectorUnitNum || getActiveUnitNum();
+          closeStatPanel();
+          switchTab('units');
+          openUnitDrawer(targetU, false);
+        } else if (act === 'practice-mastered') {
+          const mWords = ALL_WORDS.filter(w => records[w.id] && records[w.id].mastered);
+          closeStatPanel();
+          startPracticeQueue(mWords, '已掌握熟词抽查');
+        } else if (act === 'open-mastered-tab') {
+          closeStatPanel();
+          switchTab('mastered');
+        }
+        return;
+      }
+
+      const rowAct = e.target.closest('[data-inspector-row-action]');
+      if (rowAct) {
+        const act = rowAct.getAttribute('data-inspector-row-action');
+        const wid = rowAct.getAttribute('data-id');
+        if (act === 'speak') {
+          speakWord(rowAct.getAttribute('data-word'));
+        } else if (act === 'toggle-detail' && wid) {
+          if (inspectorExpandedIds.has(wid)) inspectorExpandedIds.delete(wid);
+          else inspectorExpandedIds.add(wid);
+          renderStatInspectorListOnly();
+        } else if (act === 'jump' && wid) {
+          const qIdx = sessionQueue.findIndex(x => x.id === wid);
+          if (qIdx >= 0) {
+            const [picked] = sessionQueue.splice(qIdx, 1);
+            sessionQueue.unshift(picked);
+            isRevealed = false;
+            closeStatPanel();
+            renderStudyView();
+            playCurrentQueueWordIfEnabled();
+          } else {
+            const w = WORD_MAP.get(wid);
+            if (w) {
+              closeStatPanel();
+              startPracticeQueue([w], `单测 · ${w.word}`);
+            }
+          }
+        } else if (act === 'restore-mastered' && wid) {
+          if (records[wid]) {
+            records[wid].mastered = false;
+            records[wid].streak = 0;
+            records[wid].nextReviewDate = getTodayStr();
+            records[wid].updatedAt = Date.now();
+            saveJSON(STORAGE_KEY_RECORDS, records);
+            scheduleCloudPush();
+            buildEbbinghausQueue();
+            renderStudyView();
+          }
+        } else if (act === 'mark-mastered' && wid) {
+          const today = getTodayStr();
+          const targetStreak = Math.max(2, Number(settings.masteryStreak) || 5);
+          const prev = records[wid] || {
+            learnedDate: today,
+            lastReviewDate: today,
+            nextReviewDate: null,
+            streak: targetStreak,
+            mastered: true,
+            totalReviews: 0
+          };
+          prev.lastReviewDate = today;
+          prev.streak = targetStreak;
+          prev.mastered = true;
+          prev.nextReviewDate = null;
+          prev.updatedAt = Date.now();
+          records[wid] = prev;
+          saveJSON(STORAGE_KEY_RECORDS, records);
+          scheduleCloudPush();
+          if (sessionMode === 'ebbinghaus') {
+            sessionQueue = sessionQueue.filter(x => x.id !== wid);
+          }
+          renderStudyView();
+        }
+        return;
+      }
+
+      const mainRow = e.target.closest('[data-inspector-toggle-id]');
+      if (mainRow) {
+        if (inspectorMaskMeanings) {
+          const meaningEl = mainRow.querySelector('.inspector-meaning');
+          if (meaningEl && !meaningEl.classList.contains('peeked')) {
+            meaningEl.classList.add('peeked');
+            return;
+          }
+        }
+        const wid = mainRow.getAttribute('data-inspector-toggle-id');
+        if (wid) {
+          if (inspectorExpandedIds.has(wid)) inspectorExpandedIds.delete(wid);
+          else inspectorExpandedIds.add(wid);
+          renderStatInspectorListOnly();
+        }
+      }
+    });
+  }
 
   // 专项模式返回今日计划 & 今日错词快捷条按钮
   if (elBtnExitSpecialMode) {
@@ -1957,9 +2606,14 @@
   elBtnKnow.addEventListener('click', (e) => { e.stopPropagation(); handleJudge('know'); });
   elBtnMasterNow.addEventListener('click', (e) => { e.stopPropagation(); handleJudge('master_now'); });
 
-  // 键盘快捷键：Space/Enter 翻开解析；1=没想起来，2=有点模糊，3=想出来了，M=直接已掌握，P=发音
+  // 键盘快捷键：Esc 收起检视抽屉；Space/Enter 翻开解析；1=没想起来，2=有点模糊，3=想出来了，M=直接已掌握，P=发音
   document.addEventListener('keydown', (e) => {
     if (views.study.classList.contains('hidden')) return;
+    if (e.key === 'Escape' && activeStatPanel) {
+      e.preventDefault();
+      closeStatPanel();
+      return;
+    }
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA')) return;
     if (sessionQueue.length === 0) return;
 

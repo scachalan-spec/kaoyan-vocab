@@ -79,36 +79,67 @@
   <main class="main-wrap">
     <!-- ==================== 视图 1：今日刷词（默认页） ==================== -->
     <section id="view-study">
-      <!-- 紧凑防断行四宫格仪表盘 -->
-      <div class="status-strip">
-        <div class="stat-cell">
+      <!-- 紧凑防断行四宫格仪表盘（全部支持点击展开对应词表与精讲） -->
+      <div class="status-strip" id="statusStrip" role="region" aria-label="学习状态四宫格（点击查看对应单词）">
+        <button class="stat-cell" type="button" data-stat-panel="review" aria-expanded="false">
           <div class="stat-label">
             <span>曲线待复习</span>
             <span class="stat-tag">到期</span>
           </div>
-          <div class="stat-val accent-crimson" id="statReviewLeft">0</div>
-        </div>
-        <div class="stat-cell">
+          <div class="stat-val-row">
+            <span class="stat-val accent-crimson" id="statReviewLeft">0</span>
+            <span class="stat-peek-hint">查看 <svg class="stat-chevron" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"></polyline></svg></span>
+          </div>
+        </button>
+        <button class="stat-cell" type="button" data-stat-panel="new" aria-expanded="false">
           <div class="stat-label">
             <span>今日新词</span>
             <span class="stat-tag" id="statDailyQuotaLabel">目标 25</span>
           </div>
-          <div class="stat-val" id="statNewLeft">0</div>
-        </div>
-        <div class="stat-cell">
+          <div class="stat-val-row">
+            <span class="stat-val" id="statNewLeft">0</span>
+            <span class="stat-peek-hint">查看 <svg class="stat-chevron" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"></polyline></svg></span>
+          </div>
+        </button>
+        <button class="stat-cell" type="button" data-stat-panel="unit" aria-expanded="false">
           <div class="stat-label">
             <span>当前推进</span>
             <span class="stat-tag">共40单元</span>
           </div>
-          <div class="stat-val stat-val-unit" id="statCurrentUnit">Unit 01</div>
-        </div>
-        <div class="stat-cell">
+          <div class="stat-val-row">
+            <span class="stat-val stat-val-unit" id="statCurrentUnit">Unit 01</span>
+            <span class="stat-peek-hint">词表 <svg class="stat-chevron" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"></polyline></svg></span>
+          </div>
+        </button>
+        <button class="stat-cell" type="button" data-stat-panel="mastered" aria-expanded="false">
           <div class="stat-label">
             <span>已掌握停推</span>
             <span class="stat-tag">熟词</span>
           </div>
-          <div class="stat-val accent-gold" id="statMasteredTotal">0</div>
+          <div class="stat-val-row">
+            <span class="stat-val accent-gold" id="statMasteredTotal">0</span>
+            <span class="stat-peek-hint">查看 <svg class="stat-chevron" width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 6 8 10 12 6"></polyline></svg></span>
+          </div>
+        </button>
+      </div>
+
+      <!-- 四宫格点击展开：实时词表与原书精讲检视面板 -->
+      <div class="stat-inspector hidden" id="statInspectorDrawer" aria-live="polite">
+        <div class="stat-inspector-head">
+          <div class="stat-inspector-title-wrap">
+            <h3 class="stat-inspector-title" id="statInspectorTitle">词表详情</h3>
+            <p class="stat-inspector-sub" id="statInspectorSub"></p>
+          </div>
+          <div class="stat-inspector-actions" id="statInspectorActions"></div>
         </div>
+        <div class="stat-inspector-toolbar">
+          <div class="filter-pills" id="statInspectorPills"></div>
+          <div class="stat-inspector-tools-right">
+            <input type="search" id="statInspectorSearch" class="search-input stat-inspector-search" placeholder="筛选单词或释义..." />
+            <button type="button" class="btn-sense-tool" id="btnToggleInspectorMask" title="遮住中文释义，方便快速浏览自测">遮住中文</button>
+          </div>
+        </div>
+        <div class="stat-inspector-list" id="statInspectorList"></div>
       </div>
 
       <!-- 专项刷词模式提示条（睡前错词专刷 / 单元抽查时显示，支持一键切回今日计划） -->

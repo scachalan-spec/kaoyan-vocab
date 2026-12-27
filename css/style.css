@@ -366,6 +366,11 @@ html[data-theme="dark"] .topbar-nav-row {
 }
 
 .stat-cell {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  font-family: var(--font-sans);
+  cursor: pointer;
   background: var(--bg-surface);
   border: 1px solid var(--border-line);
   border-radius: 12px;
@@ -374,10 +379,10 @@ html[data-theme="dark"] .topbar-nav-row {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 5px;
+  gap: 6px;
   position: relative;
   overflow: hidden;
-  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms ease;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
 }
 
 html[data-theme="dark"] .stat-cell {
@@ -386,7 +391,67 @@ html[data-theme="dark"] .stat-cell {
 
 .stat-cell:hover {
   border-color: var(--border-strong);
-  transform: translateY(-1px);
+  transform: translateY(-1.5px);
+}
+
+.stat-cell:active {
+  transform: scale(0.985);
+}
+
+.stat-cell.is-active {
+  border-color: var(--hb-crimson);
+  background: var(--hb-crimson-soft);
+  box-shadow: 0 3px 12px rgba(142, 25, 30, 0.10);
+}
+
+.stat-cell[data-stat-panel="new"].is-active {
+  border-color: var(--book-sage);
+  background: var(--book-sage-soft);
+  box-shadow: 0 3px 12px rgba(36, 99, 69, 0.10);
+}
+
+.stat-cell[data-stat-panel="unit"].is-active {
+  border-color: var(--book-blue);
+  background: var(--book-blue-soft);
+  box-shadow: 0 3px 12px rgba(29, 93, 136, 0.10);
+}
+
+.stat-cell[data-stat-panel="mastered"].is-active {
+  border-color: var(--hb-gold);
+  background: var(--hb-gold-soft);
+  box-shadow: 0 3px 12px rgba(198, 147, 58, 0.12);
+}
+
+.stat-val-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+
+.stat-peek-hint {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  transition: color 150ms ease;
+}
+
+.stat-cell:hover .stat-peek-hint,
+.stat-cell.is-active .stat-peek-hint {
+  color: var(--text-primary);
+}
+
+.stat-chevron {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.stat-cell.is-active .stat-chevron {
+  transform: rotate(180deg);
 }
 
 .stat-cell::before {
@@ -444,6 +509,168 @@ html[data-theme="dark"] .stat-cell {
 .stat-val.accent-crimson { color: var(--hb-crimson); }
 .stat-val.accent-gold { color: var(--hb-gold-text); }
 .accent-sage { color: var(--book-sage); }
+
+/* ==================== 四宫格展开：实时词表与精讲检视面板 ==================== */
+.stat-inspector {
+  margin-bottom: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-top: 3px solid var(--hb-crimson);
+  border-radius: var(--radius-card);
+  box-shadow: 0 8px 24px rgba(45, 25, 15, 0.07);
+  overflow: hidden;
+  animation: pageReveal 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.stat-inspector[data-panel-theme="new"] { border-top-color: var(--book-sage); }
+.stat-inspector[data-panel-theme="unit"] { border-top-color: var(--book-blue); }
+.stat-inspector[data-panel-theme="mastered"] { border-top-color: var(--hb-gold); }
+
+.stat-inspector-head {
+  padding: 13px 16px 11px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-line);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.stat-inspector-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+
+.stat-inspector-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.stat-inspector-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.stat-inspector-toolbar {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border-line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--bg-surface);
+}
+
+.stat-inspector-tools-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stat-inspector-search {
+  height: 32px;
+  min-width: 155px;
+  max-width: 220px;
+  font-size: 12.5px;
+  padding: 0 10px;
+}
+
+.stat-inspector-list {
+  max-height: 410px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.inspector-row-wrap {
+  border-bottom: 1px solid var(--border-line);
+}
+
+.inspector-row-wrap:last-child {
+  border-bottom: none;
+}
+
+.inspector-row {
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  transition: background-color 140ms ease;
+}
+
+.inspector-row:hover {
+  background: var(--bg-subtle);
+}
+
+.inspector-main {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 200px;
+  cursor: pointer;
+}
+
+.inspector-idx {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  min-width: 26px;
+}
+
+.inspector-meaning {
+  font-size: 13px;
+  color: var(--text-secondary);
+  transition: filter 160ms ease, opacity 160ms ease;
+}
+
+.stat-inspector.mask-meanings .inspector-meaning:not(.peeked) {
+  filter: blur(5px);
+  opacity: 0.45;
+  user-select: none;
+}
+
+.inspector-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.inspector-detail {
+  padding: 10px 16px 13px 44px;
+  background: var(--bg-subtle);
+  border-top: 1px dashed var(--border-line);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.inspector-detail-row {
+  display: grid;
+  grid-template-columns: 36px 1fr;
+  gap: 8px;
+  align-items: baseline;
+  line-height: 1.5;
+}
+
+.inspector-empty {
+  padding: 32px 20px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
 
 /* ==================== 专项模式条 & 今日错词睡前速刷条 ==================== */
 .mode-banner {
@@ -2086,7 +2313,31 @@ html[data-theme="dark"] .btn-judge {
   }
 
   .stat-cell {
-    padding: 10px 12px;
+    padding: 10px 11px;
+  }
+
+  .stat-peek-hint {
+    font-size: 10.5px;
+  }
+
+  .stat-inspector-head,
+  .stat-inspector-toolbar,
+  .inspector-row {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .inspector-detail {
+    padding: 9px 12px 11px 12px;
+  }
+
+  .stat-inspector-list {
+    max-height: 350px;
+  }
+
+  .stat-inspector-search {
+    min-width: 130px;
+    flex: 1;
   }
 
   .stat-val {
