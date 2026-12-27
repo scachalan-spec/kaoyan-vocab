@@ -363,13 +363,17 @@
 
         <div class="setting-row">
           <div class="setting-info">
-            <h3>默想阶段显示音标与翻开自动发音</h3>
-            <p>可自由选择在未翻开中文前是否显示音标，以及点击翻开书页解析时是否自动播放单词读音</p>
+            <h3>音标显示与自动播放读音</h3>
+            <p>可自由选择默想阶段是否显示音标，以及切换下一个单词或翻开解析时是否自动播放读音</p>
           </div>
           <div style="display: flex; flex-direction: column; gap: 10px;">
             <label class="switch-label">
               <input type="checkbox" id="chkShowPhoneticFront" />
               <span>默想时显示音标</span>
+            </label>
+            <label class="switch-label">
+              <input type="checkbox" id="chkAutoPlayOnNext" />
+              <span>跳到下一个单词时自动播放读音</span>
             </label>
             <label class="switch-label">
               <input type="checkbox" id="chkAutoPlayOnReveal" />

@@ -1102,17 +1102,33 @@ html[data-theme="dark"] .topbar {
   border-bottom: 1px dashed var(--border-line);
 }
 
-.k-row:last-child {
+.k-row:last-child:not(.k-row-exam) {
   border-bottom: none;
   padding-bottom: 0;
 }
 
-/* 真题专属红宝书高亮框 */
-.k-row-exam {
+/* 真题专属红宝书高亮框（紧凑且按句长自适应范围） */
+.k-row.k-row-exam {
+  align-self: flex-start;
+  width: fit-content;
+  max-width: 100%;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
   background: var(--hb-crimson-soft);
   border: 1px solid var(--hb-crimson-border);
-  border-radius: 10px;
-  padding: 12px 14px;
+  border-radius: 9px;
+  padding: 8px 12px;
+}
+
+.k-row.k-row-exam.exam-short {
+  padding: 7px 11px;
+  gap: 7px;
+}
+
+.k-row.k-row-exam.exam-long {
+  width: 100%;
+  padding: 8px 11px;
 }
 
 .k-tag {
@@ -1128,7 +1144,15 @@ html[data-theme="dark"] .topbar {
 .k-tag-der { background: var(--book-blue-soft); color: var(--book-blue); border: 1px solid var(--book-blue-border); }
 .k-tag-phr { background: var(--hb-gold-soft); color: var(--hb-gold-text); border: 1px solid var(--hb-gold-border); }
 .k-tag-syn { background: var(--bg-subtle); color: var(--text-secondary); border: 1px solid var(--border-line); }
-.k-tag-exm { background: var(--hb-crimson); color: #FFFFFF; }
+.k-tag-exm {
+  background: var(--hb-crimson);
+  color: #FFFFFF;
+  font-size: 11px;
+  padding: 1px 6px;
+  line-height: 1.45;
+  margin-top: 2px;
+  white-space: nowrap;
+}
 
 .k-body {
   font-size: 14.5px;
@@ -1138,12 +1162,24 @@ html[data-theme="dark"] .topbar {
   word-break: break-word;
 }
 
+.k-row-exam .k-body {
+  white-space: normal;
+  font-size: 13.5px;
+  line-height: 1.45;
+  min-width: 0;
+}
+
 .exam-en {
   font-family: var(--font-word);
-  font-size: 15.5px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 1.48;
   color: var(--text-primary);
-  margin-bottom: 6px;
+  margin-bottom: 3px;
+}
+
+.k-row-exam.exam-long .exam-en {
+  font-size: 13.5px;
+  line-height: 1.45;
 }
 
 .exam-hl {
@@ -1151,28 +1187,34 @@ html[data-theme="dark"] .topbar {
   font-weight: 700;
   text-decoration: underline;
   text-decoration-color: var(--hb-crimson);
-  text-underline-offset: 3px;
-  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1.8px;
 }
 
 .exam-source {
   display: inline-block;
   font-family: var(--font-sans);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   color: var(--hb-crimson);
   background: var(--bg-surface);
   border: 1px solid var(--hb-crimson-border);
-  padding: 0 7px;
+  padding: 0 6px;
   border-radius: var(--radius-tag);
-  margin-left: 6px;
+  margin-left: 5px;
   vertical-align: middle;
+  line-height: 1.5;
 }
 
 .exam-zh {
-  font-size: 13.5px;
+  font-size: 12.5px;
   color: var(--text-secondary);
-  line-height: 1.55;
+  line-height: 1.45;
+}
+
+.k-row-exam.exam-long .exam-zh {
+  font-size: 12px;
+  line-height: 1.42;
 }
 
 /* ==================== 底部艾宾浩斯拇指按键栏 ==================== */
@@ -1723,6 +1765,21 @@ html[data-theme="dark"] .topbar {
 
   .book-detail {
     padding: 16px 16px 12px;
+  }
+
+  .k-row.k-row-exam {
+    padding: 7px 10px;
+    gap: 7px;
+  }
+
+  .exam-en {
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+
+  .exam-zh {
+    font-size: 12px;
+    line-height: 1.42;
   }
 
   .judge-bar {

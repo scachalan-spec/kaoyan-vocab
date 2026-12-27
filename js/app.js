@@ -62,6 +62,7 @@
       dailyNewLimit: 25,
       masteryStreak: 5,
       showPhoneticFront: false,
+      autoPlayOnNext: true,
       autoPlayOnReveal: false,
       darkMode: false
     },
@@ -361,6 +362,7 @@
     isRevealed = false;
     switchTab('study');
     renderStudyView();
+    playCurrentQueueWordIfEnabled();
   }
 
   function startMistakeReview(dateKey, onlyPending = false) {
@@ -386,6 +388,7 @@
     isRevealed = false;
     switchTab('study');
     renderStudyView();
+    playCurrentQueueWordIfEnabled();
   }
 
   // ==================== DOM 引用 ====================
@@ -453,18 +456,25 @@
 
   // ==================== 发音支持 ====================
   let activeAudio = null;
+  let audioSeq = 0;
   function speakWord(word) {
     if (!word) return;
     const speakTarget = String(word).split('/')[0].trim();
+    const mySeq = ++audioSeq;
     try {
       if (activeAudio) {
         activeAudio.pause();
+        activeAudio.src = '';
         activeAudio = null;
+      }
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
       }
       // 优先尝试有道在线真实现代词典语音，失败自动回退本地浏览器 SpeechSynthesis
       const audio = new Audio(`https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(speakTarget)}&type=1`);
       activeAudio = audio;
       audio.play().catch(() => {
+        if (mySeq !== audioSeq) return;
         if ('speechSynthesis' in window) {
           window.speechSynthesis.cancel();
           const utter = new SpeechSynthesisUtterance(speakTarget);
@@ -474,13 +484,21 @@
         }
       });
     } catch (_) {
+      if (mySeq !== audioSeq) return;
       if ('speechSynthesis' in window) {
         window.speechSynthesis.cancel();
         const utter = new SpeechSynthesisUtterance(speakTarget);
         utter.lang = 'en-GB';
+        utter.rate = 0.95;
         window.speechSynthesis.speak(utter);
       }
     }
+  }
+
+  function playCurrentQueueWordIfEnabled() {
+    if (!settings.autoPlayOnNext || sessionQueue.length === 0) return;
+    const nextWord = WORD_MAP.get(sessionQueue[0].id);
+    if (nextWord) speakWord(nextWord.word);
   }
 
   // ==================== 真题例句高亮目标词 ====================
@@ -778,18 +796,23 @@
       `);
     }
     if (wordObj.exam && wordObj.exam.en) {
-      rows.push(`
-        <div class="k-row k-row-exam">
-          <span class="k-tag k-tag-exm">[真]</span>
-          <div class="k-body">
-            <div class="exam-en">
-              ${highlightExamSentence(wordObj.exam.en, wordObj.word)}
-              ${wordObj.exam.source ? `<span class="exam-source">${escapeHTML(wordObj.exam.source)}</span>` : ''}
-            </div>
-            <div class="exam-zh">${escapeHTML(wordObj.exam.zh || '')}</div>
-          </div>
-        </div>
-      `);
+      const enText = String(wordObj.exam.en).trim();
+      const zhText = String(wordObj.exam.zh || '').trim();
+      const sizeClass = enText.length <= 65
+        ? 'exam-short'
+        : (enText.length >= 130 ? 'exam-long' : 'exam-medium');
+      const sourceBadge = wordObj.exam.source
+        ? `<span class="exam-source">${escapeHTML(wordObj.exam.source)}</span>`
+        : '';
+      rows.push(
+        `<div class="k-row k-row-exam ${sizeClass}">` +
+          `<span class="k-tag k-tag-exm">[真]</span>` +
+          `<div class="k-body">` +
+            `<div class="exam-en">${highlightExamSentence(enText, wordObj.word)}${sourceBadge}</div>` +
+            (zhText ? `<div class="exam-zh">${escapeHTML(zhText)}</div>` : '') +
+          `</div>` +
+        `</div>`
+      );
     }
 
     elDetailKnowledgeList.innerHTML = rows.join('');
@@ -872,6 +895,7 @@
       }
       isRevealed = false;
       renderStudyView();
+      playCurrentQueueWordIfEnabled();
       return;
     }
 
@@ -886,6 +910,7 @@
       }
       isRevealed = false;
       renderStudyView();
+      playCurrentQueueWordIfEnabled();
       return;
     }
 
@@ -955,6 +980,7 @@
 
     isRevealed = false;
     renderStudyView();
+    playCurrentQueueWordIfEnabled();
   }
 
   function markCompletedToday(wordId) {
@@ -1427,6 +1453,8 @@
     document.getElementById('inputDailyLimit').value = settings.dailyNewLimit;
     document.getElementById('selectMasteryStreak').value = String(settings.masteryStreak);
     document.getElementById('chkShowPhoneticFront').checked = !!settings.showPhoneticFront;
+    const elAutoPlayNext = document.getElementById('chkAutoPlayOnNext');
+    if (elAutoPlayNext) elAutoPlayNext.checked = !!settings.autoPlayOnNext;
     const elAutoPlay = document.getElementById('chkAutoPlayOnReveal');
     if (elAutoPlay) elAutoPlay.checked = !!settings.autoPlayOnReveal;
     document.getElementById('inputGistToken').value = syncConfig.token || '';
@@ -1491,6 +1519,7 @@
       e.stopPropagation();
       buildEbbinghausQueue();
       renderStudyView();
+      playCurrentQueueWordIfEnabled();
     });
   }
 
@@ -1578,6 +1607,7 @@
     if (sessionMode === 'practice' || sessionMode === 'mistakes') {
       buildEbbinghausQueue();
       renderStudyView();
+      playCurrentQueueWordIfEnabled();
       return;
     }
     ensureTodayLog();
@@ -1585,6 +1615,7 @@
     saveJSON(STORAGE_KEY_DAILY, dailyLog);
     buildEbbinghausQueue();
     renderStudyView();
+    playCurrentQueueWordIfEnabled();
   });
 
   elBtnFreePractice.addEventListener('click', () => {
@@ -1626,6 +1657,11 @@
 
   document.getElementById('chkShowPhoneticFront').addEventListener('change', (e) => {
     settings.showPhoneticFront = !!e.target.checked;
+    saveJSON(STORAGE_KEY_SETTINGS, settings);
+  });
+
+  document.getElementById('chkAutoPlayOnNext').addEventListener('change', (e) => {
+    settings.autoPlayOnNext = !!e.target.checked;
     saveJSON(STORAGE_KEY_SETTINGS, settings);
   });
 
