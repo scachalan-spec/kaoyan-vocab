@@ -8,6 +8,7 @@
   const STORAGE_KEY_RECORDS = 'qihang_hb28_records_v1';
   const STORAGE_KEY_SETTINGS = 'qihang_hb28_settings_v1';
   const STORAGE_KEY_DAILY = 'qihang_hb28_daily_v1';
+  const STORAGE_KEY_MISTAKES = 'qihang_hb28_mistakes_v1';
 
   const ALL_WORDS = Array.isArray(window.KAOYAN_WORDS) ? window.KAOYAN_WORDS : [];
   const ALL_UNITS = Array.isArray(window.KAOYAN_UNITS) ? window.KAOYAN_UNITS : [];
@@ -115,6 +116,149 @@
     completedIds: []
   });
 
+  // 每日错误单词库：按日期分桶记录每次「没想起来」与「有点模糊」，方便睡前重刷
+  // 结构: { 'YYYY-MM-DD': { [wordId]: { forgotCount, vagueCount, lastType, reviewedAtNight, updatedAt } } }
+  let dailyMistakes = loadJSON(STORAGE_KEY_MISTAKES, {});
+  if (!dailyMistakes || typeof dailyMistakes !== 'object' || Array.isArray(dailyMistakes)) {
+    dailyMistakes = {};
+  }
+
+  let selectedMistakeDate = getTodayStr();
+  let selectedMistakeFilter = 'all';
+
+  function recordDailyMistake(wordId, type) {
+    const today = getTodayStr();
+    if (!dailyMistakes[today] || typeof dailyMistakes[today] !== 'object') {
+      dailyMistakes[today] = {};
+    }
+    const prev = dailyMistakes[today][wordId] || {
+      forgotCount: 0,
+      vagueCount: 0,
+      lastType: type,
+      reviewedAtNight: false,
+      updatedAt: 0
+    };
+    if (type === 'forgot') {
+      prev.forgotCount = (prev.forgotCount || 0) + 1;
+    } else {
+      prev.vagueCount = (prev.vagueCount || 0) + 1;
+    }
+    prev.lastType = type;
+    prev.reviewedAtNight = false;
+    prev.updatedAt = Date.now();
+    dailyMistakes[today][wordId] = prev;
+    saveJSON(STORAGE_KEY_MISTAKES, dailyMistakes);
+    scheduleCloudPush();
+  }
+
+  function setMistakeReviewed(dateKey, wordId, reviewed) {
+    const now = Date.now();
+    if (dateKey === 'ALL') {
+      for (const bucket of Object.values(dailyMistakes)) {
+        if (bucket && bucket[wordId]) {
+          bucket[wordId].reviewedAtNight = !!reviewed;
+          bucket[wordId].updatedAt = now;
+        }
+      }
+    } else if (dailyMistakes[dateKey] && dailyMistakes[dateKey][wordId]) {
+      dailyMistakes[dateKey][wordId].reviewedAtNight = !!reviewed;
+      dailyMistakes[dateKey][wordId].updatedAt = now;
+    }
+    saveJSON(STORAGE_KEY_MISTAKES, dailyMistakes);
+    scheduleCloudPush();
+  }
+
+  function removeMistakeEntry(dateKey, wordId) {
+    if (dateKey === 'ALL') {
+      for (const [d, bucket] of Object.entries(dailyMistakes)) {
+        if (bucket && bucket[wordId]) {
+          delete bucket[wordId];
+          if (Object.keys(bucket).length === 0) delete dailyMistakes[d];
+        }
+      }
+    } else if (dailyMistakes[dateKey] && dailyMistakes[dateKey][wordId]) {
+      delete dailyMistakes[dateKey][wordId];
+      if (Object.keys(dailyMistakes[dateKey]).length === 0) {
+        delete dailyMistakes[dateKey];
+      }
+    }
+    saveJSON(STORAGE_KEY_MISTAKES, dailyMistakes);
+    scheduleCloudPush();
+  }
+
+  function getMistakeEntriesForDate(dateKey) {
+    if (dateKey === 'ALL') {
+      const agg = new Map();
+      for (const [d, bucket] of Object.entries(dailyMistakes)) {
+        if (!bucket || typeof bucket !== 'object') continue;
+        for (const [wid, info] of Object.entries(bucket)) {
+          const w = WORD_MAP.get(wid);
+          if (!w || !info) continue;
+          const cur = agg.get(wid) || {
+            word: w,
+            entry: {
+              forgotCount: 0,
+              vagueCount: 0,
+              lastType: 'vague',
+              reviewedAtNight: true,
+              updatedAt: 0,
+              daysCount: 0,
+              lastDate: ''
+            }
+          };
+          cur.entry.forgotCount += Number(info.forgotCount) || 0;
+          cur.entry.vagueCount += Number(info.vagueCount) || 0;
+          cur.entry.daysCount += 1;
+          if (!info.reviewedAtNight) cur.entry.reviewedAtNight = false;
+          if ((info.updatedAt || 0) >= cur.entry.updatedAt) {
+            cur.entry.updatedAt = info.updatedAt || 0;
+            cur.entry.lastType = info.lastType || cur.entry.lastType;
+            cur.entry.lastDate = d;
+          }
+          agg.set(wid, cur);
+        }
+      }
+      return [...agg.values()].sort((a, b) => {
+        if (a.entry.reviewedAtNight !== b.entry.reviewedAtNight) {
+          return a.entry.reviewedAtNight ? 1 : -1;
+        }
+        const scoreA = a.entry.forgotCount * 2 + a.entry.vagueCount;
+        const scoreB = b.entry.forgotCount * 2 + b.entry.vagueCount;
+        if (scoreB !== scoreA) return scoreB - scoreA;
+        return (b.entry.updatedAt || 0) - (a.entry.updatedAt || 0);
+      });
+    }
+
+    const bucket = dailyMistakes[dateKey];
+    if (!bucket || typeof bucket !== 'object') return [];
+    const list = [];
+    for (const [wid, info] of Object.entries(bucket)) {
+      const w = WORD_MAP.get(wid);
+      if (!w || !info) continue;
+      list.push({ word: w, entry: info });
+    }
+    return list.sort((a, b) => {
+      if (!!a.entry.reviewedAtNight !== !!b.entry.reviewedAtNight) {
+        return a.entry.reviewedAtNight ? 1 : -1;
+      }
+      if (a.entry.lastType !== b.entry.lastType) {
+        return a.entry.lastType === 'forgot' ? -1 : 1;
+      }
+      const totalA = (a.entry.forgotCount || 0) + (a.entry.vagueCount || 0);
+      const totalB = (b.entry.forgotCount || 0) + (b.entry.vagueCount || 0);
+      if (totalB !== totalA) return totalB - totalA;
+      return (b.entry.updatedAt || 0) - (a.entry.updatedAt || 0);
+    });
+  }
+
+  function formatDatePillLabel(dateStr) {
+    const today = getTodayStr();
+    if (dateStr === today) return '今天';
+    if (dateStr === addDaysStr(today, -1)) return '昨天';
+    const curYear = today.slice(0, 4);
+    return dateStr.startsWith(curYear + '-') ? dateStr.slice(5) : dateStr;
+  }
+
   function ensureTodayLog() {
     const today = getTodayStr();
     if (dailyLog.date !== today) {
@@ -128,10 +272,11 @@
   }
 
   // 当前会话运行态
-  // mode: 'ebbinghaus' (日常艾宾浩斯计划) | 'practice' (自由抽查，不改记忆曲线)
+  // mode: 'ebbinghaus' (日常艾宾浩斯计划) | 'mistakes' (睡前错词专刷) | 'practice' (自由抽查，不改记忆曲线)
   let sessionMode = 'ebbinghaus';
   let practiceTitle = '';
-  let sessionQueue = [];     // 元素: { id, kind: 'review'|'new'|'retry'|'practice', hadLapseToday?: boolean }
+  let activeMistakeReviewDate = null;
+  let sessionQueue = [];     // 元素: { id, kind: 'review'|'new'|'retry'|'practice'|'mistake_review', hadLapseToday?: boolean }
   let sessionDoneCount = 0;
   let sessionTotalInitial = 0;
   let isRevealed = false;
@@ -143,6 +288,7 @@
     ensureTodayLog();
     sessionMode = 'ebbinghaus';
     practiceTitle = '';
+    activeMistakeReviewDate = null;
 
     const today = getTodayStr();
     const dueReviews = [];
@@ -203,6 +349,7 @@
     if (!wordList.length) return;
     sessionMode = 'practice';
     practiceTitle = label;
+    activeMistakeReviewDate = null;
     const shuffled = [...wordList];
     for (let i = shuffled.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -216,17 +363,54 @@
     renderStudyView();
   }
 
+  function startMistakeReview(dateKey, onlyPending = false) {
+    const items = getMistakeEntriesForDate(dateKey);
+    const filtered = onlyPending ? items.filter(it => !it.entry.reviewedAtNight) : items;
+    if (!filtered.length) {
+      alert(onlyPending ? '该日期的错词今晚已经全部刷完过关啦！' : '该日期暂无错误单词记录。');
+      return;
+    }
+    sessionMode = 'mistakes';
+    activeMistakeReviewDate = dateKey;
+    const labelPrefix = dateKey === 'ALL'
+      ? '全部历史错词'
+      : (dateKey === getTodayStr() ? '今日错词' : `${formatDatePillLabel(dateKey)} 错词`);
+    practiceTitle = `睡前专刷 · ${labelPrefix}`;
+    sessionQueue = filtered.map(it => ({
+      id: it.word.id,
+      kind: 'mistake_review',
+      hadLapseToday: false
+    }));
+    sessionDoneCount = 0;
+    sessionTotalInitial = sessionQueue.length;
+    isRevealed = false;
+    switchTab('study');
+    renderStudyView();
+  }
+
   // ==================== DOM 引用 ====================
   const elNavTabs = document.querySelectorAll('.nav-tab');
   const elNavDueCount = document.getElementById('navDueCount');
+  const elNavMistakeCount = document.getElementById('navMistakeCount');
   const elNavMasteredCount = document.getElementById('navMasteredCount');
 
   const views = {
     study: document.getElementById('view-study'),
+    mistakes: document.getElementById('view-mistakes'),
     units: document.getElementById('view-units'),
     mastered: document.getElementById('view-mastered'),
     settings: document.getElementById('view-settings')
   };
+
+  const elSessionModeBanner = document.getElementById('sessionModeBanner');
+  const elModeBannerBadge = document.getElementById('modeBannerBadge');
+  const elModeBannerText = document.getElementById('modeBannerText');
+  const elBtnExitSpecialMode = document.getElementById('btnExitSpecialMode');
+
+  const elTodayMistakeShortcut = document.getElementById('todayMistakeShortcut');
+  const elTodayMistakeShortcutText = document.getElementById('todayMistakeShortcutText');
+  const elBtnQuickNightReview = document.getElementById('btnQuickNightReview');
+  const elBtnQuickOpenMistakes = document.getElementById('btnQuickOpenMistakes');
 
   const elStatReviewLeft = document.getElementById('statReviewLeft');
   const elStatNewLeft = document.getElementById('statNewLeft');
@@ -256,11 +440,14 @@
   const elBtnVague = document.getElementById('btnVague');
   const elBtnKnow = document.getElementById('btnKnow');
   const elBtnMasterNow = document.getElementById('btnMasterNow');
+  const elSubForgot = document.getElementById('subForgot');
+  const elSubVague = document.getElementById('subVague');
   const elSubKnow = document.getElementById('subKnow');
 
   const elDonePanel = document.getElementById('donePanel');
   const elDoneTitle = document.getElementById('doneTitle');
   const elDoneDesc = document.getElementById('doneDesc');
+  const elBtnDoneNightReview = document.getElementById('btnDoneNightReview');
   const elBtnExtraTen = document.getElementById('btnExtraTen');
   const elBtnFreePractice = document.getElementById('btnFreePractice');
 
@@ -330,6 +517,10 @@
 
   function updateGlobalStats() {
     const masteredCount = ALL_WORDS.filter(w => records[w.id] && records[w.id].mastered).length;
+    const todayMistakes = getMistakeEntriesForDate(getTodayStr());
+    const todayMistakeTotal = todayMistakes.length;
+    const todayMistakePending = todayMistakes.filter(it => !it.entry.reviewedAtNight).length;
+
     const reviewLeft = sessionMode === 'ebbinghaus'
       ? sessionQueue.filter(x => x.kind === 'review' || x.kind === 'retry').length
       : 0;
@@ -338,6 +529,10 @@
       : 0;
 
     elNavDueCount.textContent = sessionMode === 'ebbinghaus' ? sessionQueue.length : 0;
+    if (elNavMistakeCount) {
+      elNavMistakeCount.textContent = todayMistakeTotal;
+      elNavMistakeCount.classList.toggle('is-zero', todayMistakeTotal === 0);
+    }
     elNavMasteredCount.textContent = masteredCount;
 
     elStatReviewLeft.textContent = reviewLeft;
@@ -348,6 +543,33 @@
     const activeUnit = getActiveUnitNum();
     elStatCurrentUnit.textContent = `Unit ${String(activeUnit).padStart(2, '0')}`;
     elStatMasteredTotal.textContent = masteredCount;
+
+    // 专项模式条（睡前错词专刷 / 自由抽查）
+    if (elSessionModeBanner) {
+      if (sessionMode === 'mistakes') {
+        elSessionModeBanner.classList.remove('hidden');
+        elModeBannerBadge.textContent = `🌙 ${practiceTitle}`;
+        elModeBannerText.textContent = '专攻错词，答对自动标为「睡前已过」，不打乱白天曲线排期';
+      } else if (sessionMode === 'practice') {
+        elSessionModeBanner.classList.remove('hidden');
+        elModeBannerBadge.textContent = practiceTitle;
+        elModeBannerText.textContent = '自由抽查模式，不改动艾宾浩斯复习周期（答错仍会自动记入今日错词库）';
+      } else {
+        elSessionModeBanner.classList.add('hidden');
+      }
+    }
+
+    // 今日错词快捷睡前重刷条（日常主计划且有今日错词时轻盈显示）
+    if (elTodayMistakeShortcut) {
+      const showShortcut = sessionMode === 'ebbinghaus' && todayMistakeTotal > 0 && sessionQueue.length > 0;
+      elTodayMistakeShortcut.classList.toggle('hidden', !showShortcut);
+      if (showShortcut) {
+        elTodayMistakeShortcutText.textContent = todayMistakePending > 0
+          ? `今日已收录 ${todayMistakeTotal} 个错词（待睡前巩固 ${todayMistakePending} 词）`
+          : `今日 ${todayMistakeTotal} 个错词已全部睡前巩固过关`;
+        elBtnQuickNightReview.textContent = todayMistakePending > 0 ? '睡前重刷' : '再刷一遍';
+      }
+    }
   }
 
   function renderStudyView() {
@@ -357,7 +579,7 @@
       ? Math.min(100, Math.round((sessionDoneCount / sessionTotalInitial) * 100))
       : 100;
     elSessionProgressFill.style.width = `${pct}%`;
-    elSessionProgressText.textContent = sessionMode === 'practice'
+    elSessionProgressText.textContent = sessionMode !== 'ebbinghaus'
       ? `${practiceTitle} · ${sessionDoneCount} / ${sessionTotalInitial}`
       : `今日进度 ${sessionDoneCount} / ${sessionTotalInitial}`;
 
@@ -367,11 +589,21 @@
 
       const totalMastered = ALL_WORDS.filter(w => records[w.id] && records[w.id].mastered).length;
       const unlearnedCount = ALL_WORDS.filter(w => !records[w.id]).length;
+      const todayMistakes = getMistakeEntriesForDate(getTodayStr());
+      const todayPendingCount = todayMistakes.filter(it => !it.entry.reviewedAtNight).length;
 
-      if (sessionMode === 'practice') {
+      if (sessionMode === 'mistakes') {
+        elDoneTitle.textContent = `${practiceTitle} 已全部过关`;
+        elDoneDesc.textContent = `本次共强化巩固了 ${sessionTotalInitial} 个错词，已标记为「睡前已过」，安心休息吧！`;
+        elBtnExtraTen.textContent = '返回今日艾宾浩斯计划';
+        elBtnExtraTen.disabled = false;
+        if (elBtnDoneNightReview) elBtnDoneNightReview.classList.add('hidden');
+      } else if (sessionMode === 'practice') {
         elDoneTitle.textContent = `${practiceTitle} 抽查已完成`;
         elDoneDesc.textContent = `本次共自由抽查 ${sessionTotalInitial} 个单词（不影响日常艾宾浩斯复习排期）。`;
         elBtnExtraTen.textContent = '返回今日艾宾浩斯计划';
+        elBtnExtraTen.disabled = false;
+        if (elBtnDoneNightReview) elBtnDoneNightReview.classList.add('hidden');
       } else {
         elBtnExtraTen.textContent = unlearnedCount > 0 ? '顺延再学 10 个新词' : '当前已导入词库已全部排入计划';
         elBtnExtraTen.disabled = unlearnedCount === 0;
@@ -379,6 +611,16 @@
         elDoneDesc.textContent = unlearnedCount > 0
           ? `当前词库共 ${ALL_WORDS.length} 词，累计已掌握 ${totalMastered} 词，尚有 ${unlearnedCount} 个未学新词将在后续天数按单元顺序推送。`
           : `当前已导入的 ${ALL_WORDS.length} 个单词已全部进入艾宾浩斯复习周期（已掌握 ${totalMastered} 词）。发给我新的单元图片后会自动往后衔接！`;
+        if (elBtnDoneNightReview) {
+          if (todayMistakes.length > 0) {
+            elBtnDoneNightReview.classList.remove('hidden');
+            elBtnDoneNightReview.textContent = todayPendingCount > 0
+              ? `🌙 睡前重刷今日 ${todayPendingCount} 个未过错词`
+              : `🌙 再刷一遍今日 ${todayMistakes.length} 个错词`;
+          } else {
+            elBtnDoneNightReview.classList.add('hidden');
+          }
+        }
       }
       return;
     }
@@ -406,6 +648,8 @@
       kindBadge = '<span class="badge badge-crimson">曲线到期复习</span>';
     } else if (currentItem.kind === 'retry') {
       kindBadge = '<span class="badge badge-amber">今日巩固</span>';
+    } else if (currentItem.kind === 'mistake_review') {
+      kindBadge = '<span class="badge badge-crimson">🌙 睡前错词专刷</span>';
     } else if (currentItem.kind === 'practice') {
       kindBadge = `<span class="badge badge-stone">${escapeHTML(practiceTitle)}</span>`;
     }
@@ -543,17 +787,27 @@
     elDetailKnowledgeList.innerHTML = rows.join('');
 
     // 4. 更新按钮下方的艾宾浩斯下次复习间隔提示
-    if (sessionMode === 'practice') {
+    if (sessionMode === 'mistakes') {
+      if (elSubForgot) elSubForgot.textContent = '3张后重现 · 保持未过';
+      if (elSubVague) elSubVague.textContent = '6张后巩固 · 保持未过';
+      elSubKnow.textContent = '标记睡前已过（不改曲线）';
+    } else if (sessionMode === 'practice') {
+      if (elSubForgot) elSubForgot.textContent = '3张后重现 · 记入错词';
+      if (elSubVague) elSubVague.textContent = '6张后巩固 · 记入错词';
       elSubKnow.textContent = '下一题（自测不改排期）';
-    } else if (currentItem.hadLapseToday) {
-      elSubKnow.textContent = '今日巩固通过 · 1天后复习';
     } else {
-      const nextStreak = (rec.streak || 0) + 1;
-      if (nextStreak >= targetStreak) {
-        elSubKnow.textContent = `满 ${targetStreak} 次连对 · 移入已掌握`;
+      if (elSubForgot) elSubForgot.textContent = '连对清零 · 记入错词';
+      if (elSubVague) elSubVague.textContent = '队尾巩固 · 记入错词';
+      if (currentItem.hadLapseToday) {
+        elSubKnow.textContent = '今日巩固通过 · 1天后复习';
       } else {
-        const days = EBBINGHAUS_INTERVALS[Math.min(nextStreak - 1, EBBINGHAUS_INTERVALS.length - 1)];
-        elSubKnow.textContent = `连对 ${nextStreak}/${targetStreak} · ${days}天后复习`;
+        const nextStreak = (rec.streak || 0) + 1;
+        if (nextStreak >= targetStreak) {
+          elSubKnow.textContent = `满 ${targetStreak} 次连对 · 移入已掌握`;
+        } else {
+          const days = EBBINGHAUS_INTERVALS[Math.min(nextStreak - 1, EBBINGHAUS_INTERVALS.length - 1)];
+          elSubKnow.textContent = `连对 ${nextStreak}/${targetStreak} · ${days}天后复习`;
+        }
       }
     }
   }
@@ -575,9 +829,48 @@
     const wordObj = WORD_MAP.get(currentItem.id);
     if (!wordObj) return;
 
-    // 自由抽查模式：错词本轮末尾重看，对词直接过，不修改正式艾宾浩斯排期
+    // 睡前错词专刷模式：不打乱正式艾宾浩斯次日排期；答对标记睡前已过，答错本轮继续重现
+    if (sessionMode === 'mistakes') {
+      if (action === 'forgot' || action === 'vague') {
+        recordDailyMistake(wordObj.id, action);
+        const insertIdx = Math.min(sessionQueue.length, action === 'forgot' ? 3 : 6);
+        sessionQueue.splice(insertIdx, 0, currentItem);
+      } else {
+        if (activeMistakeReviewDate) {
+          setMistakeReviewed(activeMistakeReviewDate, wordObj.id, true);
+        }
+        if (action === 'master_now') {
+          const today = getTodayStr();
+          const targetStreak = Math.max(2, Number(settings.masteryStreak) || 5);
+          const prev = records[wordObj.id] || {
+            learnedDate: today,
+            lastReviewDate: today,
+            nextReviewDate: null,
+            streak: targetStreak,
+            mastered: true,
+            totalReviews: 0
+          };
+          prev.lastReviewDate = today;
+          prev.streak = targetStreak;
+          prev.mastered = true;
+          prev.nextReviewDate = null;
+          prev.totalReviews = (prev.totalReviews || 0) + 1;
+          prev.updatedAt = Date.now();
+          records[wordObj.id] = prev;
+          saveJSON(STORAGE_KEY_RECORDS, records);
+          scheduleCloudPush();
+        }
+        sessionDoneCount++;
+      }
+      isRevealed = false;
+      renderStudyView();
+      return;
+    }
+
+    // 自由抽查模式：错词自动记入今日错词库并在本轮重看，对词直接过，不修改正式艾宾浩斯排期
     if (sessionMode === 'practice') {
       if (action === 'forgot' || action === 'vague') {
+        recordDailyMistake(wordObj.id, action);
         const insertIdx = Math.min(sessionQueue.length, action === 'forgot' ? 3 : 6);
         sessionQueue.splice(insertIdx, 0, currentItem);
       } else {
@@ -610,7 +903,8 @@
       prev.nextReviewDate = null;
       markCompletedToday(wordObj.id);
     } else if (action === 'forgot') {
-      // 没想起来：连续答对次数归零，3张卡片后今日立即重现
+      // 没想起来：连续答对次数归零，自动收录进今日错词库，3张卡片后今日立即重现
+      recordDailyMistake(wordObj.id, 'forgot');
       prev.streak = 0;
       prev.mastered = false;
       prev.nextReviewDate = today;
@@ -618,7 +912,8 @@
       const insertAt = Math.min(sessionQueue.length, 3);
       sessionQueue.splice(insertAt, 0, reItem);
     } else if (action === 'vague') {
-      // 有点模糊：不跨级，稍后在今日队尾再巩固一次
+      // 有点模糊：不跨级，自动收录进今日错词库，稍后在今日队尾再巩固一次
+      recordDailyMistake(wordObj.id, 'vague');
       prev.mastered = false;
       prev.nextReviewDate = today;
       const reItem = { id: wordObj.id, kind: 'retry', hadLapseToday: true };
@@ -669,7 +964,150 @@
     sessionTotalInitial = sessionDoneCount + sessionQueue.length;
   }
 
-  // ==================== 视图 2：40 单元全局蓝图 ====================
+  // ==================== 视图 2：每日错误单词库（睡前巩固专刷） ====================
+  function renderMistakesView() {
+    const today = getTodayStr();
+    const recordedDates = Object.keys(dailyMistakes)
+      .filter(d => dailyMistakes[d] && Object.keys(dailyMistakes[d]).length > 0)
+      .sort()
+      .reverse();
+
+    const dateList = [today, ...recordedDates.filter(d => d !== today)];
+    if (selectedMistakeDate !== 'ALL' && !dateList.includes(selectedMistakeDate)) {
+      selectedMistakeDate = today;
+    }
+
+    const allAggCount = getMistakeEntriesForDate('ALL').length;
+    const pillsContainer = document.getElementById('mistakeDatePills');
+    pillsContainer.innerHTML = [
+      ...dateList.map(d => {
+        const cnt = getMistakeEntriesForDate(d).length;
+        const active = selectedMistakeDate === d ? 'active' : '';
+        return `
+          <button class="date-pill ${active}" data-date="${d}" type="button">
+            <span>${escapeHTML(formatDatePillLabel(d))}</span>
+            <span class="date-pill-num">${cnt}</span>
+          </button>
+        `;
+      }),
+      `<button class="date-pill ${selectedMistakeDate === 'ALL' ? 'active' : ''}" data-date="ALL" type="button">
+        <span>全部历史错词</span>
+        <span class="date-pill-num">${allAggCount}</span>
+      </button>`
+    ].join('');
+
+    pillsContainer.querySelectorAll('.date-pill').forEach(btn => {
+      btn.addEventListener('click', () => {
+        selectedMistakeDate = btn.getAttribute('data-date') || today;
+        renderMistakesView();
+      });
+    });
+
+    const rawEntries = getMistakeEntriesForDate(selectedMistakeDate);
+    const totalCount = rawEntries.length;
+    const forgotTotal = rawEntries.filter(it => (it.entry.forgotCount || 0) > 0).length;
+    const clearedTotal = rawEntries.filter(it => !!it.entry.reviewedAtNight).length;
+    const pendingTotal = totalCount - clearedTotal;
+
+    document.getElementById('msTotalCount').textContent = totalCount;
+    document.getElementById('msForgotCount').textContent = forgotTotal;
+    document.getElementById('msClearedCount').textContent = clearedTotal;
+    document.getElementById('msPendingCount').textContent = pendingTotal;
+
+    const btnAll = document.getElementById('btnStartMistakeAll');
+    const btnPending = document.getElementById('btnStartMistakePending');
+    btnAll.disabled = totalCount === 0;
+    btnPending.disabled = pendingTotal === 0;
+    const labelStr = selectedMistakeDate === 'ALL'
+      ? '全部历史错词'
+      : (selectedMistakeDate === today ? '今日错词' : `${formatDatePillLabel(selectedMistakeDate)}错词`);
+    btnAll.textContent = `🌙 睡前重刷${labelStr}（${totalCount}）`;
+    btnPending.textContent = `仅刷睡前未过（${pendingTotal}）`;
+
+    const q = (document.getElementById('mistakeSearchInput').value || '').trim().toLowerCase();
+    const filtered = rawEntries.filter(({ word, entry }) => {
+      if (selectedMistakeFilter === 'pending' && entry.reviewedAtNight) return false;
+      if (selectedMistakeFilter === 'forgot' && !(entry.forgotCount > 0)) return false;
+      if (selectedMistakeFilter === 'vague' && !(entry.vagueCount > 0)) return false;
+      if (!q) return true;
+      const mStr = (word.entries || []).map(e => e.meaning).join(' ').toLowerCase();
+      return word.word.toLowerCase().includes(q) || mStr.includes(q);
+    });
+
+    const box = document.getElementById('mistakesListContainer');
+    if (filtered.length === 0) {
+      box.innerHTML = `
+        <div style="padding: 42px 24px; text-align: center; color: var(--text-muted); font-size: 14px;">
+          ${totalCount === 0
+            ? (selectedMistakeDate === today
+              ? '今天还没有错误单词记录。白天刷词时点「没想起来」或「有点模糊」会自动收集到这里，方便晚上睡前专刷！'
+              : '该日期暂无错误单词记录。')
+            : '当前筛选条件下没有匹配的错词。'}
+        </div>
+      `;
+      return;
+    }
+
+    box.innerHTML = filtered.map(({ word, entry }) => {
+      const meaningText = (word.entries || []).map(e => e.meaning).join(' | ');
+      const ph = (word.entries && word.entries[0] && word.entries[0].phonetic) || '';
+      const unitCode = `Unit ${String(word.unit).padStart(2, '0')}`;
+      const errBadges = [];
+      if (entry.forgotCount > 0) {
+        errBadges.push(`<span class="badge badge-crimson">没想起来 ×${entry.forgotCount}</span>`);
+      }
+      if (entry.vagueCount > 0) {
+        errBadges.push(`<span class="badge badge-amber">模糊 ×${entry.vagueCount}</span>`);
+      }
+      if (selectedMistakeDate === 'ALL' && entry.daysCount > 1) {
+        errBadges.push(`<span class="badge badge-blue">累计 ${entry.daysCount} 天出错</span>`);
+      }
+      const clearedBtnClass = entry.reviewedAtNight ? 'is-cleared' : '';
+      const clearedBtnText = entry.reviewedAtNight ? '✓ 睡前已过' : '标为已过';
+
+      return `
+        <div class="word-list-row">
+          <div class="wl-main">
+            <span class="badge badge-sage">${unitCode}</span>
+            <span class="wl-word">${escapeHTML(word.word)}</span>
+            <span class="wl-phonetic">${escapeHTML(ph)}</span>
+            <span class="wl-meaning">${escapeHTML(meaningText)}</span>
+          </div>
+          <div class="wl-right" style="flex-wrap: wrap;">
+            ${errBadges.join('')}
+            <button class="mistake-mini-btn btn-mistake-speak" data-word="${escapeHTML(word.word)}" type="button" title="播放发音">发音</button>
+            <button class="mistake-mini-btn btn-mistake-toggle ${clearedBtnClass}" data-id="${word.id}" data-cleared="${entry.reviewedAtNight ? '1' : '0'}" type="button">${clearedBtnText}</button>
+            <button class="mistake-mini-btn btn-mistake-remove" data-id="${word.id}" type="button" title="从该日错词库移出">移出</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    box.querySelectorAll('.btn-mistake-speak').forEach(btn => {
+      btn.addEventListener('click', () => speakWord(btn.getAttribute('data-word')));
+    });
+
+    box.querySelectorAll('.btn-mistake-toggle').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const wid = btn.getAttribute('data-id');
+        const wasCleared = btn.getAttribute('data-cleared') === '1';
+        setMistakeReviewed(selectedMistakeDate, wid, !wasCleared);
+        updateGlobalStats();
+        renderMistakesView();
+      });
+    });
+
+    box.querySelectorAll('.btn-mistake-remove').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const wid = btn.getAttribute('data-id');
+        removeMistakeEntry(selectedMistakeDate, wid);
+        updateGlobalStats();
+        renderMistakesView();
+      });
+    });
+  }
+
+  // ==================== 视图 3：40 单元全局蓝图 ====================
   let activeDrawerUnit = null;
 
   function renderUnitsView() {
@@ -847,7 +1285,30 @@
     const el = document.getElementById('syncStatusText');
     if (!el) return;
     el.textContent = msg;
-    el.style.color = isError ? 'var(--rose-text)' : 'var(--sage-text)';
+    el.style.color = isError ? 'var(--hb-crimson)' : 'var(--book-sage)';
+  }
+
+  function mergeRemoteMistakes(remoteMistakes) {
+    if (!remoteMistakes || typeof remoteMistakes !== 'object') return false;
+    let changed = false;
+    for (const [dateStr, rBucket] of Object.entries(remoteMistakes)) {
+      if (!rBucket || typeof rBucket !== 'object') continue;
+      if (!dailyMistakes[dateStr] || typeof dailyMistakes[dateStr] !== 'object') {
+        dailyMistakes[dateStr] = {};
+      }
+      for (const [wid, rItem] of Object.entries(rBucket)) {
+        if (!rItem || typeof rItem !== 'object') continue;
+        const lItem = dailyMistakes[dateStr][wid];
+        if (!lItem || (rItem.updatedAt || 0) > (lItem.updatedAt || 0)) {
+          dailyMistakes[dateStr][wid] = rItem;
+          changed = true;
+        }
+      }
+    }
+    if (changed) {
+      saveJSON(STORAGE_KEY_MISTAKES, dailyMistakes);
+    }
+    return changed;
   }
 
   function mergeRemoteRecords(remoteRecords) {
@@ -899,6 +1360,7 @@
         if (fileObj && fileObj.content) {
           const parsed = JSON.parse(fileObj.content);
           mergeRemoteRecords(parsed.records);
+          mergeRemoteMistakes(parsed.dailyMistakes);
         }
         // 将合并后的最新记录回写云端
         await fetch(`https://api.github.com/gists/${gistId}`, {
@@ -907,7 +1369,7 @@
           body: JSON.stringify({
             files: {
               [GIST_FILENAME]: {
-                content: JSON.stringify({ updatedAt: new Date().toISOString(), settings, records }, null, 2)
+                content: JSON.stringify({ updatedAt: new Date().toISOString(), settings, records, dailyMistakes }, null, 2)
               }
             }
           })
@@ -922,7 +1384,7 @@
             public: false,
             files: {
               [GIST_FILENAME]: {
-                content: JSON.stringify({ updatedAt: new Date().toISOString(), settings, records }, null, 2)
+                content: JSON.stringify({ updatedAt: new Date().toISOString(), settings, records, dailyMistakes }, null, 2)
               }
             }
           })
@@ -985,6 +1447,7 @@
     });
 
     if (tabName === 'study') renderStudyView();
+    else if (tabName === 'mistakes') renderMistakesView();
     else if (tabName === 'units') renderUnitsView();
     else if (tabName === 'mastered') renderMasteredView();
     else if (tabName === 'settings') syncSettingsForm();
@@ -1004,8 +1467,69 @@
   // 即使点击卡片外侧的刷词区空白背景，只要处于默想态，也同样支持一键翻开
   views.study.addEventListener('click', (e) => {
     if (isRevealed) return;
-    if (e.target.closest('.status-strip') || e.target.closest('#btnPlayAudio') || e.target.closest('#donePanel')) return;
+    if (
+      e.target.closest('.status-strip') ||
+      e.target.closest('#sessionModeBanner') ||
+      e.target.closest('#todayMistakeShortcut') ||
+      e.target.closest('#btnPlayAudio') ||
+      e.target.closest('#donePanel')
+    ) return;
     revealCurrentCard();
+  });
+
+  // 专项模式返回今日计划 & 今日错词快捷条按钮
+  if (elBtnExitSpecialMode) {
+    elBtnExitSpecialMode.addEventListener('click', (e) => {
+      e.stopPropagation();
+      buildEbbinghausQueue();
+      renderStudyView();
+    });
+  }
+
+  if (elBtnQuickNightReview) {
+    elBtnQuickNightReview.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const today = getTodayStr();
+      const hasPending = getMistakeEntriesForDate(today).some(it => !it.entry.reviewedAtNight);
+      startMistakeReview(today, hasPending);
+    });
+  }
+
+  if (elBtnQuickOpenMistakes) {
+    elBtnQuickOpenMistakes.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectedMistakeDate = getTodayStr();
+      switchTab('mistakes');
+    });
+  }
+
+  if (elBtnDoneNightReview) {
+    elBtnDoneNightReview.addEventListener('click', () => {
+      const today = getTodayStr();
+      const hasPending = getMistakeEntriesForDate(today).some(it => !it.entry.reviewedAtNight);
+      startMistakeReview(today, hasPending);
+    });
+  }
+
+  // 每日错词库页面按钮与筛选事件
+  document.getElementById('btnStartMistakeAll').addEventListener('click', () => {
+    startMistakeReview(selectedMistakeDate, false);
+  });
+
+  document.getElementById('btnStartMistakePending').addEventListener('click', () => {
+    startMistakeReview(selectedMistakeDate, true);
+  });
+
+  document.getElementById('mistakeSearchInput').addEventListener('input', renderMistakesView);
+
+  document.querySelectorAll('#mistakeFilterPills .filter-pill').forEach(btn => {
+    btn.addEventListener('click', () => {
+      selectedMistakeFilter = btn.getAttribute('data-filter') || 'all';
+      document.querySelectorAll('#mistakeFilterPills .filter-pill').forEach(p => {
+        p.classList.toggle('active', p === btn);
+      });
+      renderMistakesView();
+    });
   });
 
   elBtnPlayAudio.addEventListener('click', (e) => {
@@ -1043,7 +1567,7 @@
 
   // 完成面板按钮
   elBtnExtraTen.addEventListener('click', () => {
-    if (sessionMode === 'practice') {
+    if (sessionMode === 'practice' || sessionMode === 'mistakes') {
       buildEbbinghausQueue();
       renderStudyView();
       return;
@@ -1114,7 +1638,8 @@
       exportedAt: new Date().toISOString(),
       settings,
       records,
-      dailyLog
+      dailyLog,
+      dailyMistakes
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1138,6 +1663,10 @@
           records = data.records;
           saveJSON(STORAGE_KEY_RECORDS, records);
         }
+        if (data.dailyMistakes && typeof data.dailyMistakes === 'object') {
+          dailyMistakes = data.dailyMistakes;
+          saveJSON(STORAGE_KEY_MISTAKES, dailyMistakes);
+        }
         if (data.settings && typeof data.settings === 'object') {
           Object.assign(settings, data.settings);
           saveJSON(STORAGE_KEY_SETTINGS, settings);
@@ -1145,7 +1674,7 @@
         syncSettingsForm();
         buildEbbinghausQueue();
         renderStudyView();
-        alert('学习进度备份已成功导入！');
+        alert('学习进度与每日错词库备份已成功导入！');
       } catch (_) {
         alert('备份文件格式有误，请确认选择的是导出的 .json 文件。');
       }

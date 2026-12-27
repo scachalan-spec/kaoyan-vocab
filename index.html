@@ -50,18 +50,27 @@
     <div class="topbar-nav-row">
       <nav class="nav-tabs" aria-label="主导航">
         <button class="nav-tab active" data-tab="study" type="button">
-          <span>今日刷词</span>
+          <span class="nav-label-full">今日刷词</span>
+          <span class="nav-label-short">刷词</span>
           <span class="nav-count" id="navDueCount">0</span>
         </button>
+        <button class="nav-tab" data-tab="mistakes" type="button">
+          <span class="nav-label-full">每日错词</span>
+          <span class="nav-label-short">错词</span>
+          <span class="nav-count nav-count-mistake" id="navMistakeCount">0</span>
+        </button>
         <button class="nav-tab" data-tab="units" type="button">
-          <span>40单元</span>
+          <span class="nav-label-full">40单元</span>
+          <span class="nav-label-short">单元</span>
         </button>
         <button class="nav-tab" data-tab="mastered" type="button">
-          <span>已掌握</span>
+          <span class="nav-label-full">已掌握</span>
+          <span class="nav-label-short">熟词</span>
           <span class="nav-count nav-count-gold" id="navMasteredCount">0</span>
         </button>
         <button class="nav-tab" data-tab="settings" type="button">
-          <span>计划设置</span>
+          <span class="nav-label-full">计划设置</span>
+          <span class="nav-label-short">设置</span>
         </button>
       </nav>
     </div>
@@ -99,6 +108,27 @@
             <span class="stat-tag">熟词</span>
           </div>
           <div class="stat-val accent-gold" id="statMasteredTotal">0</div>
+        </div>
+      </div>
+
+      <!-- 专项刷词模式提示条（睡前错词专刷 / 单元抽查时显示，支持一键切回今日计划） -->
+      <div class="mode-banner hidden" id="sessionModeBanner">
+        <div class="mode-banner-info">
+          <span class="mode-banner-badge" id="modeBannerBadge">睡前错词专刷</span>
+          <span class="mode-banner-text" id="modeBannerText">仅巩固今日错词，不打乱白天艾宾浩斯复习排期</span>
+        </div>
+        <button class="btn-mode-exit" id="btnExitSpecialMode" type="button">返回今日计划</button>
+      </div>
+
+      <!-- 今日错词快捷入口条（今日产生错词后展示，方便晚间睡前一键重刷） -->
+      <div class="mistake-shortcut-bar hidden" id="todayMistakeShortcut">
+        <div class="mistake-shortcut-left">
+          <span class="mistake-moon-icon" aria-hidden="true">🌙</span>
+          <span id="todayMistakeShortcutText">今日已自动收录 0 个错词，方便晚间睡前重刷</span>
+        </div>
+        <div class="mistake-shortcut-actions">
+          <button class="btn-shortcut-review" id="btnQuickNightReview" type="button">睡前重刷</button>
+          <button class="btn-shortcut-list" id="btnQuickOpenMistakes" type="button">看错词本</button>
         </div>
       </div>
 
@@ -192,13 +222,63 @@
         <h2 class="done-title" id="doneTitle">今日复习与新词任务已全部清零</h2>
         <p class="done-desc" id="doneDesc"></p>
         <div class="preset-group" style="margin-top: 10px; justify-content: center;">
+          <button class="btn-night hidden" id="btnDoneNightReview" type="button">🌙 睡前重刷今日错词</button>
           <button class="btn-primary" id="btnExtraTen" type="button">顺延再学 10 个新词</button>
           <button class="btn-secondary" id="btnFreePractice" type="button">随机抽查已学词（不改排期）</button>
         </div>
       </div>
     </section>
 
-    <!-- ==================== 视图 2：40单元全局进度 ==================== -->
+    <!-- ==================== 视图 2：每日错词库（睡前巩固专刷） ==================== -->
+    <section id="view-mistakes" class="hidden">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">每日错误单词库 · 睡前专刷</h2>
+          <p class="section-sub">白天刷词时点击「没想起来」或「有点模糊」会自动按日期收录，睡前重刷一遍强化长时记忆（不打乱正式曲线排期）</p>
+        </div>
+        <div class="preset-group">
+          <button class="btn-night" id="btnStartMistakeAll" type="button">🌙 睡前重刷本页错词</button>
+          <button class="btn-secondary" id="btnStartMistakePending" type="button">仅刷睡前未过</button>
+        </div>
+      </div>
+
+      <!-- 按日期分桶切换栏 -->
+      <div class="date-pills-bar" id="mistakeDatePills" aria-label="按日期筛选错词"></div>
+
+      <!-- 错词概览条 + 过滤控件 -->
+      <div class="mistake-summary-strip" id="mistakeSummaryStrip">
+        <div class="ms-item">
+          <span class="ms-label">当日收录</span>
+          <strong class="ms-val accent-crimson" id="msTotalCount">0</strong>
+        </div>
+        <div class="ms-item">
+          <span class="ms-label">没想起来</span>
+          <strong class="ms-val" id="msForgotCount">0</strong>
+        </div>
+        <div class="ms-item">
+          <span class="ms-label">睡前已过</span>
+          <strong class="ms-val accent-sage" id="msClearedCount">0</strong>
+        </div>
+        <div class="ms-item">
+          <span class="ms-label">待睡前巩固</span>
+          <strong class="ms-val accent-gold" id="msPendingCount">0</strong>
+        </div>
+      </div>
+
+      <div class="filter-bar">
+        <input type="search" id="mistakeSearchInput" class="search-input" placeholder="搜索错词的英文拼写或中文释义..." />
+        <div class="filter-pills" id="mistakeFilterPills">
+          <button class="filter-pill active" data-filter="all" type="button">全部</button>
+          <button class="filter-pill" data-filter="pending" type="button">睡前未过</button>
+          <button class="filter-pill" data-filter="forgot" type="button">没想起来</button>
+          <button class="filter-pill" data-filter="vague" type="button">有点模糊</button>
+        </div>
+      </div>
+
+      <div class="word-table-card" id="mistakesListContainer"></div>
+    </section>
+
+    <!-- ==================== 视图 3：40单元全局进度 ==================== -->
     <section id="view-units" class="hidden">
       <div class="section-header">
         <div>
