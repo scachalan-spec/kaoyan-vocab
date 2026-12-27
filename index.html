@@ -123,7 +123,11 @@
       <!-- 今日错词快捷入口条（今日产生错词后展示，方便晚间睡前一键重刷） -->
       <div class="mistake-shortcut-bar hidden" id="todayMistakeShortcut">
         <div class="mistake-shortcut-left">
-          <span class="mistake-moon-icon" aria-hidden="true">🌙</span>
+          <span class="mistake-moon-icon" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13.4 10.1A5.7 5.7 0 0 1 5.9 2.6a5.7 5.7 0 1 0 7.5 7.5z"></path>
+            </svg>
+          </span>
           <span id="todayMistakeShortcutText">今日已自动收录 0 个错词，方便晚间睡前重刷</span>
         </div>
         <div class="mistake-shortcut-actions">
@@ -142,6 +146,7 @@
 
       <!-- 拟真《启航红宝书》180°平铺书页主卡 -->
       <article class="flashcard unrevealed" id="flashcard" tabindex="0" aria-label="红宝书单词记忆卡">
+        <span class="book-ribbon" aria-hidden="true"></span>
         <!-- 书眉：分频书签贴 + 艾宾浩斯记忆阶梯 -->
         <div class="card-meta-bar">
           <div class="meta-badges" id="cardMetaBadges"></div>
@@ -161,6 +166,7 @@
             </button>
           </div>
           <div class="phonetic-preview" id="cardPhoneticPreview"></div>
+          <div class="front-sense-cue hidden" id="cardSenseCue"></div>
         </div>
 
         <!-- 默想态触控提示区 -->
@@ -222,7 +228,7 @@
         <h2 class="done-title" id="doneTitle">今日复习与新词任务已全部清零</h2>
         <p class="done-desc" id="doneDesc"></p>
         <div class="preset-group" style="margin-top: 10px; justify-content: center;">
-          <button class="btn-night hidden" id="btnDoneNightReview" type="button">🌙 睡前重刷今日错词</button>
+          <button class="btn-night hidden" id="btnDoneNightReview" type="button">睡前重刷今日错词</button>
           <button class="btn-primary" id="btnExtraTen" type="button">顺延再学 10 个新词</button>
           <button class="btn-secondary" id="btnFreePractice" type="button">随机抽查已学词（不改排期）</button>
         </div>
@@ -237,7 +243,7 @@
           <p class="section-sub">白天刷词时点击「没想起来」或「有点模糊」会自动按日期收录，睡前重刷一遍强化长时记忆（不打乱正式曲线排期）</p>
         </div>
         <div class="preset-group">
-          <button class="btn-night" id="btnStartMistakeAll" type="button">🌙 睡前重刷本页错词</button>
+          <button class="btn-night" id="btnStartMistakeAll" type="button">睡前重刷本页错词</button>
           <button class="btn-secondary" id="btnStartMistakePending" type="button">仅刷睡前未过</button>
         </div>
       </div>
@@ -363,10 +369,14 @@
 
         <div class="setting-row">
           <div class="setting-info">
-            <h3>音标显示与自动播放读音</h3>
-            <p>可自由选择默想阶段是否显示音标，以及切换下一个单词或翻开解析时是否自动播放读音</p>
+            <h3>多义词记忆辅助、音标与自动发音</h3>
+            <p>支持点击已想出的义项使其变浅并自动隐藏熟义（未想出的盲区义项加重红底提示），以及配置音标和自动读音</p>
           </div>
           <div style="display: flex; flex-direction: column; gap: 10px;">
+            <label class="switch-label">
+              <input type="checkbox" id="chkHideKnownSenses" />
+              <span>下次复习自动隐去已想出的熟义（仅突出未想出项）</span>
+            </label>
             <label class="switch-label">
               <input type="checkbox" id="chkShowPhoneticFront" />
               <span>默想时显示音标</span>

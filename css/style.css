@@ -98,6 +98,34 @@ html, body {
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
   overflow-x: hidden;
+  position: relative;
+}
+
+/* 柔和书案微光与纸张肌理底纹（静止无性能消耗） */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(ellipse 80% 45% at 50% -10%, rgba(142, 25, 30, 0.055), transparent 70%),
+    radial-gradient(ellipse 60% 40% at 88% 12%, rgba(198, 147, 58, 0.05), transparent 65%),
+    radial-gradient(rgba(85, 65, 45, 0.045) 0.75px, transparent 0.75px);
+  background-size: 100% 100%, 100% 100%, 22px 22px;
+}
+
+html[data-theme="dark"] body::before {
+  background:
+    radial-gradient(ellipse 80% 45% at 50% -10%, rgba(182, 46, 52, 0.09), transparent 70%),
+    radial-gradient(ellipse 60% 40% at 88% 12%, rgba(217, 172, 90, 0.045), transparent 65%),
+    radial-gradient(rgba(255, 245, 230, 0.025) 0.75px, transparent 0.75px);
+  background-size: 100% 100%, 100% 100%, 22px 22px;
+}
+
+.main-wrap {
+  position: relative;
+  z-index: 1;
 }
 
 ::selection {
@@ -110,15 +138,15 @@ html, body {
   position: sticky;
   top: 0;
   z-index: 40;
-  background: linear-gradient(135deg, #8E191E 0%, #731216 100%);
-  border-bottom: 1px solid rgba(244, 220, 158, 0.22);
-  box-shadow: 0 2px 12px rgba(95, 14, 18, 0.16);
+  background: linear-gradient(135deg, #931A20 0%, #6D1115 100%);
+  border-bottom: 1px solid rgba(244, 220, 158, 0.24);
+  box-shadow: 0 4px 18px rgba(72, 11, 14, 0.14);
 }
 
 html[data-theme="dark"] .topbar {
-  background: linear-gradient(135deg, #261416 0%, #1B1012 100%);
+  background: linear-gradient(135deg, #271316 0%, #190F10 100%);
   border-bottom: 1px solid #3B2326;
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.42);
 }
 
 .topbar-brand-row {
@@ -139,12 +167,13 @@ html[data-theme="dark"] .topbar {
 }
 
 .brand-emblem {
-  width: 34px;
-  height: 34px;
+  width: 35px;
+  height: 35px;
   border-radius: 9px;
-  background: rgba(244, 220, 158, 0.14);
-  border: 1px solid rgba(244, 220, 158, 0.45);
-  color: #F6DFAC;
+  background: linear-gradient(145deg, rgba(246, 223, 172, 0.2) 0%, rgba(246, 223, 172, 0.08) 100%);
+  border: 1px solid rgba(246, 223, 172, 0.55);
+  box-shadow: inset 0 0 0 2px rgba(110, 17, 21, 0.38), 0 1px 4px rgba(0, 0, 0, 0.14);
+  color: #F8E4B8;
   font-family: var(--font-word);
   font-size: 17px;
   font-weight: 700;
@@ -238,8 +267,14 @@ html[data-theme="dark"] .topbar {
 
 /* 第二层导航栏：5等分全屏完整显示，桌面全称 / 手机精炼简称，绝不挤压换行 */
 .topbar-nav-row {
-  background: var(--bg-surface);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border-line);
+}
+
+html[data-theme="dark"] .topbar-nav-row {
+  background: rgba(28, 26, 24, 0.92);
 }
 
 .nav-tabs {
@@ -284,6 +319,7 @@ html[data-theme="dark"] .topbar {
   background: var(--hb-crimson-soft);
   color: var(--hb-crimson);
   border-color: var(--hb-crimson-border);
+  box-shadow: 0 1px 2px rgba(142, 25, 30, 0.06);
 }
 
 .nav-count {
@@ -334,13 +370,23 @@ html[data-theme="dark"] .topbar {
   border: 1px solid var(--border-line);
   border-radius: 12px;
   padding: 12px 14px;
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-card), inset 0 1px 0 rgba(255, 255, 255, 0.65);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 4px;
+  gap: 5px;
   position: relative;
   overflow: hidden;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms ease;
+}
+
+html[data-theme="dark"] .stat-cell {
+  box-shadow: var(--shadow-card), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+.stat-cell:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
 }
 
 .stat-cell::before {
@@ -348,13 +394,13 @@ html[data-theme="dark"] .topbar {
   position: absolute;
   top: 0;
   left: 0;
-  width: 3px;
-  height: 100%;
+  right: 0;
+  height: 2.5px;
   background: var(--border-strong);
-  opacity: 0.55;
+  opacity: 0.7;
 }
 
-.stat-cell:nth-child(1)::before { background: var(--hb-crimson); opacity: 0.85; }
+.stat-cell:nth-child(1)::before { background: var(--hb-crimson); opacity: 0.9; }
 .stat-cell:nth-child(2)::before { background: var(--book-sage); opacity: 0.85; }
 .stat-cell:nth-child(3)::before { background: var(--book-blue); opacity: 0.85; }
 .stat-cell:nth-child(4)::before { background: var(--hb-gold); opacity: 0.95; }
@@ -382,6 +428,7 @@ html[data-theme="dark"] .topbar {
 
 .stat-val {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 23px;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -479,8 +526,9 @@ html[data-theme="dark"] .topbar {
 }
 
 .mistake-moon-icon {
-  font-size: 14px;
-  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  color: var(--hb-gold-text);
 }
 
 .mistake-shortcut-actions {
@@ -537,6 +585,10 @@ html[data-theme="dark"] .topbar {
   padding: 9px 16px;
   border-radius: var(--radius-btn);
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   transition: opacity 150ms ease, transform 100ms ease;
   white-space: nowrap;
 }
@@ -728,7 +780,8 @@ html[data-theme="dark"] .topbar {
 
 /* ==================== 拟真《启航红宝书》180°平铺单词主卡 ==================== */
 .flashcard {
-  background: var(--bg-surface);
+  background-color: var(--bg-surface);
+  background-image: linear-gradient(90deg, rgba(125, 98, 65, 0.045) 0%, rgba(125, 98, 65, 0.012) 14px, transparent 32px);
   border: 1px solid var(--border-line);
   border-top: 3px solid var(--hb-crimson);
   border-radius: var(--radius-card);
@@ -737,19 +790,49 @@ html[data-theme="dark"] .topbar {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  transition: border-color 180ms ease;
+  transition: border-color 200ms ease, box-shadow 200ms ease;
   position: relative;
+}
+
+html[data-theme="dark"] .flashcard {
+  background-image: linear-gradient(90deg, rgba(0, 0, 0, 0.24) 0%, transparent 28px);
 }
 
 .flashcard.unrevealed {
   cursor: pointer;
 }
 
+.flashcard.unrevealed:hover {
+  border-color: var(--border-strong);
+}
+
+/* 书页右上角精装绛红丝带书签 */
+.book-ribbon {
+  position: absolute;
+  top: -3px;
+  right: 22px;
+  width: 14px;
+  height: 24px;
+  background: linear-gradient(180deg, #A32026 0%, #731116 100%);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 76%, 0 100%);
+  opacity: 0.88;
+  pointer-events: none;
+  z-index: 2;
+  transition: height 220ms cubic-bezier(0.16, 1, 0.3, 1), background 220ms ease;
+}
+
+.flashcard.revealed .book-ribbon {
+  height: 20px;
+  background: linear-gradient(180deg, var(--hb-gold) 0%, #9E7022 100%);
+}
+
 /* 卡片顶部书眉栏 */
 .card-meta-bar {
-  padding: 14px 20px;
+  padding: 13px 46px 13px 20px;
   border-bottom: 1px dashed var(--border-line);
   background: var(--bg-subtle);
+  border-top-left-radius: calc(var(--radius-card) - 2px);
+  border-top-right-radius: calc(var(--radius-card) - 2px);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -901,6 +984,13 @@ html[data-theme="dark"] .topbar {
   color: #FFFFFF;
 }
 
+.audio-btn.is-speaking {
+  background: var(--hb-crimson);
+  border-color: var(--hb-crimson);
+  color: #FFFFFF;
+  box-shadow: 0 0 0 4px rgba(142, 25, 30, 0.14);
+}
+
 .audio-btn:active {
   transform: scale(0.96);
 }
@@ -910,6 +1000,35 @@ html[data-theme="dark"] .topbar {
   font-family: var(--font-mono);
   font-size: 15.5px;
   color: var(--text-muted);
+}
+
+/* 默想态正面：多义词盲区提醒胶囊（不剧透中文） */
+.front-sense-cue {
+  margin-top: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: var(--radius-tag);
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-line);
+  color: var(--text-secondary);
+}
+
+.front-sense-cue.has-blindspot {
+  background: var(--hb-crimson-soft);
+  border-color: var(--hb-crimson-border);
+  color: var(--hb-crimson);
+}
+
+.front-cue-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
 }
 
 /* 默想态底部轻触翻书区 */
@@ -955,10 +1074,11 @@ html[data-theme="dark"] .topbar {
 .book-page-footer {
   text-align: center;
   font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0.12em;
+  font-size: 11.5px;
+  letter-spacing: 0.16em;
   color: var(--text-muted);
   padding-top: 4px;
+  opacity: 0.85;
 }
 
 .kbd {
@@ -972,14 +1092,15 @@ html[data-theme="dark"] .topbar {
   background: var(--bg-surface);
   color: var(--text-secondary);
   margin: 0 2px;
+  box-shadow: 0 1px 0 var(--border-line);
 }
 
 /* ==================== 展开态：红宝书内页精讲排版 ==================== */
 .book-detail {
-  padding: 20px 24px 16px;
+  padding: 18px 24px 16px;
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  gap: 14px;
   animation: pageReveal 240ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -994,13 +1115,111 @@ html[data-theme="dark"] .topbar {
   }
 }
 
-/* 1. 原书左侧豆绿核心释义框（带词性胶囊） */
+/* 1. 原书左侧豆绿核心释义框（支持多义交互点选：已想出变浅/隐去 · 未想出红底加重） */
 .meaning-box {
-  background: var(--book-sage-soft);
+  background: linear-gradient(180deg, var(--book-sage-soft) 0%, var(--bg-subtle) 100%);
   border: 1px solid var(--book-sage-border);
   border-left: 4px solid var(--book-sage);
-  border-radius: 10px;
-  padding: 14px 16px;
+  border-radius: 11px;
+  padding: 12px 15px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.meaning-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 7px;
+  border-bottom: 1px dashed var(--book-sage-border);
+}
+
+.meaning-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.meaning-box-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--book-sage);
+  letter-spacing: 0.03em;
+}
+
+.meaning-stat-pill {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: var(--radius-tag);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-line);
+  color: var(--text-secondary);
+}
+
+.meaning-stat-pill.has-missed {
+  background: var(--hb-crimson-soft);
+  border-color: var(--hb-crimson-border);
+  color: var(--hb-crimson);
+}
+
+.meaning-stat-pill.all-known {
+  background: var(--book-sage-soft);
+  border-color: var(--book-sage-border);
+  color: var(--book-sage);
+}
+
+.meaning-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-sense-tool {
+  appearance: none;
+  border: 1px solid var(--border-line);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: var(--radius-tag);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: all 140ms ease;
+  white-space: nowrap;
+}
+
+.btn-sense-tool:hover {
+  border-color: var(--book-sage-border);
+  color: var(--book-sage);
+}
+
+.btn-sense-tool.active {
+  background: var(--book-sage);
+  border-color: var(--book-sage);
+  color: #FFFFFF;
+}
+
+.btn-sense-reset {
+  color: var(--text-muted);
+}
+
+.btn-sense-reset:hover {
+  border-color: var(--hb-crimson-border);
+  color: var(--hb-crimson);
+  background: var(--hb-crimson-soft);
+}
+
+.meaning-entries-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1008,37 +1227,171 @@ html[data-theme="dark"] .topbar {
 
 .meaning-entry {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .meaning-phonetic {
   font-family: var(--font-mono);
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--book-sage);
   font-weight: 600;
+  margin-right: 2px;
 }
 
-.meaning-zh {
-  font-size: 16.5px;
-  font-weight: 600;
-  color: var(--text-primary);
-  line-height: 1.55;
+.pos-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .pos-pill {
   display: inline-block;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   font-style: italic;
-  padding: 0 6px;
-  margin-right: 4px;
-  border-radius: 4px;
+  padding: 1px 6px;
+  border-radius: 5px;
   background: var(--bg-surface);
   color: var(--book-sage);
   border: 1px solid var(--book-sage-border);
+  user-select: none;
+}
+
+/* 可点击单个词义胶囊：默认态 / 已想出变浅态 / 未想出红底重点态 */
+.sense-chip {
+  appearance: none;
+  font-family: var(--font-sans);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 4px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--book-sage-border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: transform 120ms ease, background-color 160ms ease, border-color 160ms ease, color 160ms ease, opacity 160ms ease, box-shadow 160ms ease;
+  text-align: left;
+}
+
+.sense-chip:hover {
+  border-color: var(--book-sage);
+  transform: translateY(-0.5px);
+}
+
+.sense-chip:active {
+  transform: scale(0.97);
+}
+
+/* 已想出：颜色变浅淡化、退居背景，不抢视线 */
+.sense-chip.is-known {
+  background: transparent;
+  border: 1px dashed var(--border-strong);
+  color: var(--text-muted);
+  font-weight: 500;
+  opacity: 0.56;
+}
+
+.sense-chip.is-known:hover {
+  opacity: 0.85;
+  border-color: var(--hb-crimson-border);
+  color: var(--text-secondary);
+}
+
+.sense-chip-mark {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+}
+
+/* 未想出：加重绯红底色与边框，醒目提示记忆盲区 */
+.sense-chip.is-missed {
+  background: linear-gradient(180deg, #FFEBEB 0%, #FAD9DC 100%);
+  border: 1.5px solid #DF8A90;
+  color: #8E151B;
+  font-weight: 700;
+  box-shadow: 0 1px 4px rgba(142, 25, 30, 0.12);
+}
+
+html[data-theme="dark"] .sense-chip.is-missed {
+  background: linear-gradient(180deg, #431B20 0%, #341418 100%);
+  border-color: #87353C;
+  color: #FFABB0;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.28);
+}
+
+.sense-missed-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--hb-crimson);
+  flex-shrink: 0;
+}
+
+html[data-theme="dark"] .sense-missed-dot {
+  background: #FF7B82;
+}
+
+/* 已隐去的熟义折叠胶囊 */
+.btn-expand-known {
+  appearance: none;
+  border: 1px dashed var(--border-strong);
+  background: rgba(255, 255, 255, 0.45);
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 3px 10px;
+  border-radius: var(--radius-tag);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: all 150ms ease;
+}
+
+html[data-theme="dark"] .btn-expand-known {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.btn-expand-known:hover {
+  border-style: solid;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+}
+
+.meaning-hint-line {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* 词表行内：未想出盲区义项高亮 & 已熟义项变浅 */
+.wl-sense-missed {
+  display: inline-block;
+  background: var(--hb-crimson-soft);
+  border: 1px solid var(--hb-crimson-border);
+  color: var(--hb-crimson);
+  font-weight: 700;
+  padding: 0 6px;
+  border-radius: 5px;
+  margin: 0 1px;
+}
+
+.wl-sense-known {
+  color: var(--text-muted);
+  opacity: 0.62;
 }
 
 /* 2. 原书顶部回形针词根串记条 */
@@ -1248,11 +1601,16 @@ html[data-theme="dark"] .topbar {
   align-items: center;
   gap: 3px;
   font-family: var(--font-sans);
-  transition: all 150ms ease;
+  box-shadow: 0 1px 2px rgba(45, 25, 15, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  transition: transform 120ms ease, background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+html[data-theme="dark"] .btn-judge {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
 .btn-judge:active {
-  transform: scale(0.97);
+  transform: translateY(1px) scale(0.98);
 }
 
 .btn-judge-title {
@@ -1272,27 +1630,32 @@ html[data-theme="dark"] .topbar {
 
 .btn-forgot {
   border-color: var(--hb-crimson-border);
+  border-top: 2px solid #D97E83;
 }
 
 .btn-forgot:hover {
   background: var(--hb-crimson-soft);
   color: var(--hb-crimson);
+  border-color: #D97E83;
 }
 
 .btn-vague {
   border-color: var(--hb-gold-border);
+  border-top: 2px solid var(--hb-gold);
 }
 
 .btn-vague:hover {
   background: var(--hb-gold-soft);
   color: var(--hb-gold-text);
+  border-color: var(--hb-gold);
 }
 
 .btn-know {
-  background: linear-gradient(135deg, var(--hb-crimson) 0%, #781317 100%);
+  background: linear-gradient(135deg, var(--hb-crimson) 0%, #731216 100%);
   border-color: var(--hb-crimson);
+  border-top: 2px solid #B63137;
   color: #FFFFFF;
-  box-shadow: 0 2px 8px rgba(142, 25, 30, 0.24);
+  box-shadow: 0 3px 10px rgba(142, 25, 30, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 
 .btn-know .btn-judge-sub {
@@ -1739,7 +2102,22 @@ html[data-theme="dark"] .topbar {
   }
 
   .card-meta-bar {
-    padding: 12px 14px;
+    padding: 11px 36px 11px 14px;
+  }
+
+  .book-ribbon {
+    right: 14px;
+    width: 12px;
+    height: 20px;
+  }
+
+  .sense-chip {
+    font-size: 14px;
+    padding: 4px 10px;
+  }
+
+  .meaning-box {
+    padding: 11px 12px 12px;
   }
 
   .word-hero {

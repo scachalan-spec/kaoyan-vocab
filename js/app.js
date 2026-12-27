@@ -9,6 +9,7 @@
   const STORAGE_KEY_SETTINGS = 'qihang_hb28_settings_v1';
   const STORAGE_KEY_DAILY = 'qihang_hb28_daily_v1';
   const STORAGE_KEY_MISTAKES = 'qihang_hb28_mistakes_v1';
+  const STORAGE_KEY_SENSES = 'qihang_hb28_senses_v1';
 
   const ALL_WORDS = Array.isArray(window.KAOYAN_WORDS) ? window.KAOYAN_WORDS : [];
   const ALL_UNITS = Array.isArray(window.KAOYAN_UNITS) ? window.KAOYAN_UNITS : [];
@@ -61,6 +62,7 @@
     {
       dailyNewLimit: 25,
       masteryStreak: 5,
+      hideKnownSenses: true,
       showPhoneticFront: false,
       autoPlayOnNext: true,
       autoPlayOnReveal: false,
@@ -123,6 +125,189 @@
   if (!dailyMistakes || typeof dailyMistakes !== 'object' || Array.isArray(dailyMistakes)) {
     dailyMistakes = {};
   }
+
+  // 多义词各义项掌握标记：{ [wordId]: { updatedAt: number, map: { [senseKey]: 'known' | 'missed' } } }
+  let senseMarks = loadJSON(STORAGE_KEY_SENSES, {});
+  if (!senseMarks || typeof senseMarks !== 'object' || Array.isArray(senseMarks)) {
+    senseMarks = {};
+  }
+
+  const PARSED_SENSES_CACHE = new Map();
+  let activeRevealedWordId = null;
+  let cardInitialKnownKeys = new Set();
+  let cardExpandKnown = false;
+
+  function parseEntryGroups(rawMeaning) {
+    const str = String(rawMeaning || '').trim();
+    if (!str) return [];
+    const posRegex = /(?:^|\s+)((?:v|vt|vi|n|a|adj|ad|adv|prep|conj|pron|num|art|int)(?:\/(?:v|vt|vi|n|a|adj|ad|adv|prep|conj|pron))*)\.\s*/g;
+    const matches = [];
+    let m;
+    while ((m = posRegex.exec(str)) !== null) {
+      const posToken = m[1] + '.';
+      const tokenStart = m.index + m[0].indexOf(m[1]);
+      const bodyStart = m.index + m[0].length;
+      matches.push({ pos: posToken, tokenStart, bodyStart });
+    }
+
+    const rawGroups = [];
+    if (matches.length === 0) {
+      rawGroups.push({ pos: '', body: str });
+    } else {
+      if (matches[0].tokenStart > 0) {
+        const pre = str.slice(0, matches[0].tokenStart).trim();
+        if (pre) rawGroups.push({ pos: '', body: pre });
+      }
+      for (let i = 0; i < matches.length; i++) {
+        const end = i + 1 < matches.length ? matches[i + 1].tokenStart : str.length;
+        rawGroups.push({ pos: matches[i].pos, body: str.slice(matches[i].bodyStart, end).trim() });
+      }
+    }
+
+    return rawGroups.map(g => {
+      const senses = [];
+      let buf = '';
+      let depth = 0;
+      for (const ch of g.body) {
+        if (ch === '（' || ch === '(') { depth++; buf += ch; }
+        else if (ch === '）' || ch === ')') { depth = Math.max(0, depth - 1); buf += ch; }
+        else if ((ch === '；' || ch === ';') && depth === 0) {
+          if (buf.trim()) senses.push(buf.trim());
+          buf = '';
+        } else {
+          buf += ch;
+        }
+      }
+      if (buf.trim()) senses.push(buf.trim());
+      return { pos: g.pos, senses };
+    });
+  }
+
+  function getParsedWordSenses(wordObj) {
+    if (!wordObj) return { entries: [], allKeys: [] };
+    if (PARSED_SENSES_CACHE.has(wordObj.id)) {
+      return PARSED_SENSES_CACHE.get(wordObj.id);
+    }
+    const allKeys = [];
+    const keyCounter = new Map();
+    const entries = (wordObj.entries || []).map(entry => {
+      const groups = parseEntryGroups(entry.meaning).map(grp => {
+        const items = grp.senses.map(text => {
+          const baseKey = `${grp.pos}::${text}`;
+          const seen = keyCounter.get(baseKey) || 0;
+          keyCounter.set(baseKey, seen + 1);
+          const key = seen === 0 ? baseKey : `${baseKey}#${seen}`;
+          allKeys.push(key);
+          return { text, key };
+        });
+        return { pos: grp.pos, items };
+      });
+      return { phonetic: entry.phonetic || '', groups };
+    });
+    const res = { entries, allKeys };
+    PARSED_SENSES_CACHE.set(wordObj.id, res);
+    return res;
+  }
+
+  function getWordSenseStates(wordObj) {
+    const parsed = getParsedWordSenses(wordObj);
+    const recObj = senseMarks[wordObj.id];
+    const rawMap = (recObj && recObj.map && typeof recObj.map === 'object') ? recObj.map : {};
+    const hasAnyKnown = parsed.allKeys.some(k => rawMap[k] === 'known');
+    const stateMap = {};
+    let knownCount = 0;
+    let missedCount = 0;
+    let hasAnyMark = false;
+
+    for (const k of parsed.allKeys) {
+      if (rawMap[k] === 'known' || rawMap[k] === 'missed') hasAnyMark = true;
+      if (rawMap[k] === 'known') {
+        stateMap[k] = 'known';
+        knownCount++;
+      } else if (rawMap[k] === 'missed' || hasAnyKnown) {
+        stateMap[k] = 'missed';
+        missedCount++;
+      } else {
+        stateMap[k] = 'normal';
+      }
+    }
+
+    return {
+      parsed,
+      stateMap,
+      total: parsed.allKeys.length,
+      knownCount,
+      missedCount,
+      hasAnyMark
+    };
+  }
+
+  function prepareSenseRevealSnapshot(wordId, force = false) {
+    if (!force && activeRevealedWordId === wordId) return;
+    activeRevealedWordId = wordId;
+    cardExpandKnown = false;
+    const recObj = senseMarks[wordId];
+    const rawMap = (recObj && recObj.map && typeof recObj.map === 'object') ? recObj.map : {};
+    cardInitialKnownKeys = new Set(
+      Object.keys(rawMap).filter(k => rawMap[k] === 'known')
+    );
+  }
+
+  function toggleSenseMark(wordObj, senseKey) {
+    if (!wordObj || !senseKey) return;
+    const { stateMap } = getWordSenseStates(wordObj);
+    const curVisual = stateMap[senseKey] || 'normal';
+    const curEntry = senseMarks[wordObj.id];
+    const nextMap = Object.assign({}, (curEntry && curEntry.map) || {});
+
+    if (curVisual === 'normal' || curVisual === 'missed') {
+      nextMap[senseKey] = 'known';
+    } else {
+      nextMap[senseKey] = 'missed';
+    }
+
+    senseMarks[wordObj.id] = {
+      updatedAt: Date.now(),
+      map: nextMap
+    };
+    saveJSON(STORAGE_KEY_SENSES, senseMarks);
+    scheduleCloudPush();
+  }
+
+  function resetWordSenseMarks(wordObj) {
+    if (!wordObj) return;
+    delete senseMarks[wordObj.id];
+    cardInitialKnownKeys = new Set();
+    cardExpandKnown = false;
+    saveJSON(STORAGE_KEY_SENSES, senseMarks);
+    scheduleCloudPush();
+  }
+
+  function renderInlineMeaningHTML(wordObj) {
+    const { parsed, stateMap, hasAnyMark } = getWordSenseStates(wordObj);
+    if (!hasAnyMark) {
+      const rawText = (wordObj.entries || []).map(e => e.meaning).join(' | ');
+      return formatMeaningWithPosPills(rawText);
+    }
+    return parsed.entries.map(entry => {
+      return entry.groups.map(grp => {
+        const posHtml = grp.pos ? `<span class="pos-pill">${escapeHTML(grp.pos)}</span>` : '';
+        const sensesHtml = grp.items.map(it => {
+          const st = stateMap[it.key];
+          if (st === 'missed') {
+            return `<span class="wl-sense-missed">${escapeHTML(it.text)}</span>`;
+          }
+          if (st === 'known') {
+            return `<span class="wl-sense-known">${escapeHTML(it.text)}</span>`;
+          }
+          return escapeHTML(it.text);
+        }).join('；');
+        return `${posHtml}${sensesHtml}`;
+      }).join('  ');
+    }).join(' | ');
+  }
+
+  const SVG_MOON_INLINE = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: -1.5px; margin-right: 3px;" aria-hidden="true"><path d="M13.4 10.1A5.7 5.7 0 0 1 5.9 2.6a5.7 5.7 0 1 0 7.5 7.5z"></path></svg>';
 
   let selectedMistakeDate = getTodayStr();
   let selectedMistakeFilter = 'all';
@@ -430,6 +615,7 @@
   const elCardCurveIndicator = document.getElementById('cardCurveIndicator');
   const elCardWordText = document.getElementById('cardWordText');
   const elCardPhoneticPreview = document.getElementById('cardPhoneticPreview');
+  const elCardSenseCue = document.getElementById('cardSenseCue');
   const elBtnPlayAudio = document.getElementById('btnPlayAudio');
 
   const elRevealPrompt = document.getElementById('revealPrompt');
@@ -457,10 +643,27 @@
   // ==================== 发音支持 ====================
   let activeAudio = null;
   let audioSeq = 0;
+  let speakingTimer = null;
+
+  function setAudioSpeakingUI(active) {
+    if (!elBtnPlayAudio) return;
+    if (speakingTimer) {
+      clearTimeout(speakingTimer);
+      speakingTimer = null;
+    }
+    elBtnPlayAudio.classList.toggle('is-speaking', !!active);
+    if (active) {
+      speakingTimer = setTimeout(() => {
+        elBtnPlayAudio.classList.remove('is-speaking');
+      }, 1000);
+    }
+  }
+
   function speakWord(word) {
     if (!word) return;
     const speakTarget = String(word).split('/')[0].trim();
     const mySeq = ++audioSeq;
+    setAudioSpeakingUI(true);
     try {
       if (activeAudio) {
         activeAudio.pause();
@@ -473,6 +676,9 @@
       // 优先尝试有道在线真实现代词典语音，失败自动回退本地浏览器 SpeechSynthesis
       const audio = new Audio(`https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(speakTarget)}&type=1`);
       activeAudio = audio;
+      audio.addEventListener('ended', () => {
+        if (mySeq === audioSeq) setAudioSpeakingUI(false);
+      });
       audio.play().catch(() => {
         if (mySeq !== audioSeq) return;
         if ('speechSynthesis' in window) {
@@ -480,6 +686,7 @@
           const utter = new SpeechSynthesisUtterance(speakTarget);
           utter.lang = 'en-GB';
           utter.rate = 0.95;
+          utter.onend = () => { if (mySeq === audioSeq) setAudioSpeakingUI(false); };
           window.speechSynthesis.speak(utter);
         }
       });
@@ -490,6 +697,7 @@
         const utter = new SpeechSynthesisUtterance(speakTarget);
         utter.lang = 'en-GB';
         utter.rate = 0.95;
+        utter.onend = () => { if (mySeq === audioSeq) setAudioSpeakingUI(false); };
         window.speechSynthesis.speak(utter);
       }
     }
@@ -574,7 +782,7 @@
     if (elSessionModeBanner) {
       if (sessionMode === 'mistakes') {
         elSessionModeBanner.classList.remove('hidden');
-        elModeBannerBadge.textContent = `🌙 ${practiceTitle}`;
+        elModeBannerBadge.innerHTML = `${SVG_MOON_INLINE}${escapeHTML(practiceTitle)}`;
         elModeBannerText.textContent = '专攻错词，答对自动标为「睡前已过」，不打乱白天曲线排期';
       } else if (sessionMode === 'practice') {
         elSessionModeBanner.classList.remove('hidden');
@@ -640,9 +848,9 @@
         if (elBtnDoneNightReview) {
           if (todayMistakes.length > 0) {
             elBtnDoneNightReview.classList.remove('hidden');
-            elBtnDoneNightReview.textContent = todayPendingCount > 0
-              ? `🌙 睡前重刷今日 ${todayPendingCount} 个未过错词`
-              : `🌙 再刷一遍今日 ${todayMistakes.length} 个错词`;
+            elBtnDoneNightReview.innerHTML = todayPendingCount > 0
+              ? `${SVG_MOON_INLINE}睡前重刷今日 ${todayPendingCount} 个未过错词`
+              : `${SVG_MOON_INLINE}再刷一遍今日 ${todayMistakes.length} 个错词`;
           } else {
             elBtnDoneNightReview.classList.add('hidden');
           }
@@ -675,7 +883,7 @@
     } else if (currentItem.kind === 'retry') {
       kindBadge = '<span class="badge badge-amber">今日巩固</span>';
     } else if (currentItem.kind === 'mistake_review') {
-      kindBadge = '<span class="badge badge-crimson">🌙 睡前错词专刷</span>';
+      kindBadge = `<span class="badge badge-crimson">${SVG_MOON_INLINE}睡前错词专刷</span>`;
     } else if (currentItem.kind === 'practice') {
       kindBadge = `<span class="badge badge-stone">${escapeHTML(practiceTitle)}</span>`;
     }
@@ -702,19 +910,38 @@
       <span class="curve-dots">${dotsHtml}</span>
     `;
 
-    // 词头与默想态音标
+    // 词头与默想态音标 + 多义盲区提醒
     elCardWordText.textContent = wordObj.word;
     const allPhonetics = (wordObj.entries || []).map(e => e.phonetic).filter(Boolean).join('  ');
     elCardPhoneticPreview.textContent = settings.showPhoneticFront ? allPhonetics : '';
     elCardPhoneticPreview.classList.toggle('hidden', !settings.showPhoneticFront);
 
     if (!isRevealed) {
+      activeRevealedWordId = null;
+      if (elCardSenseCue) {
+        const senseSummary = getWordSenseStates(wordObj);
+        if (senseSummary.missedCount > 0) {
+          const hideTail = (settings.hideKnownSenses && senseSummary.knownCount > 0)
+            ? ` · 已隐 ${senseSummary.knownCount} 熟义`
+            : (senseSummary.knownCount > 0 ? ` · 已熟 ${senseSummary.knownCount} 项` : '');
+          elCardSenseCue.className = 'front-sense-cue has-blindspot';
+          elCardSenseCue.innerHTML = `<span class="front-cue-dot"></span><span>重点回想 ${senseSummary.missedCount} 个标红未熟义项${hideTail}</span>`;
+        } else if (senseSummary.total >= 3 && !senseSummary.hasAnyMark) {
+          elCardSenseCue.className = 'front-sense-cue';
+          elCardSenseCue.textContent = `一词多义 · 共 ${senseSummary.total} 个义项`;
+        } else {
+          elCardSenseCue.classList.add('hidden');
+        }
+      }
+
       elFlashcard.classList.add('unrevealed');
       elFlashcard.classList.remove('revealed');
       elRevealPrompt.classList.remove('hidden');
       elBookDetail.classList.add('hidden');
       elJudgeBar.classList.add('hidden');
     } else {
+      if (elCardSenseCue) elCardSenseCue.classList.add('hidden');
+      prepareSenseRevealSnapshot(wordObj.id);
       elFlashcard.classList.remove('unrevealed');
       elFlashcard.classList.add('revealed');
       elRevealPrompt.classList.add('hidden');
@@ -730,16 +957,106 @@
     return safe.replace(/\b(v|vt|vi|n|a|adj|ad|adv|prep|conj|pron)\./g, '<span class="pos-pill">$1.</span>');
   }
 
+  function renderMeaningBox(wordObj) {
+    const { parsed, stateMap, total, knownCount, missedCount, hasAnyMark } = getWordSenseStates(wordObj);
+    const shouldCollapseBaselineKnown = !!settings.hideKnownSenses && !cardExpandKnown;
+
+    let hiddenKnownCount = 0;
+    if (shouldCollapseBaselineKnown) {
+      for (const k of parsed.allKeys) {
+        if (stateMap[k] === 'known' && cardInitialKnownKeys.has(k)) {
+          hiddenKnownCount++;
+        }
+      }
+    }
+
+    // 顶部状态统计胶囊
+    let statPillHtml = `<span class="meaning-stat-pill">共 ${total} 义项</span>`;
+    if (hasAnyMark) {
+      if (missedCount > 0) {
+        statPillHtml = `<span class="meaning-stat-pill has-missed">待记盲区 ${missedCount} · 已熟 ${knownCount}</span>`;
+      } else if (knownCount === total && total > 0) {
+        statPillHtml = `<span class="meaning-stat-pill all-known">✓ ${total} 个义项已全熟</span>`;
+      }
+    }
+
+    const hideToggleActive = settings.hideKnownSenses ? 'active' : '';
+    const hideToggleText = settings.hideKnownSenses ? '隐去熟义: 开' : '隐去熟义: 关';
+    const resetBtnHtml = hasAnyMark
+      ? `<button type="button" class="btn-sense-tool btn-sense-reset" data-sense-action="reset" title="清空本词的义项标记">重置</button>`
+      : '';
+
+    const entriesHtml = parsed.entries.map(entry => {
+      const phHtml = entry.phonetic
+        ? `<span class="meaning-phonetic">${escapeHTML(entry.phonetic)}</span>`
+        : '';
+
+      const groupsHtml = entry.groups.map(grp => {
+        const visibleChips = [];
+        for (const it of grp.items) {
+          const st = stateMap[it.key];
+          if (shouldCollapseBaselineKnown && st === 'known' && cardInitialKnownKeys.has(it.key)) {
+            continue;
+          }
+          if (st === 'known') {
+            visibleChips.push(
+              `<button type="button" class="sense-chip is-known" data-sense-key="${escapeHTML(it.key)}" title="已想出（再点一下可改标为未想出红底）">` +
+                `<span class="sense-chip-mark">✓</span>` +
+                `<span>${escapeHTML(it.text)}</span>` +
+              `</button>`
+            );
+          } else if (st === 'missed') {
+            visibleChips.push(
+              `<button type="button" class="sense-chip is-missed" data-sense-key="${escapeHTML(it.key)}" title="未想出重点提示（下次想出来后点一下即可变浅）">` +
+                `<span class="sense-missed-dot"></span>` +
+                `<span>${escapeHTML(it.text)}</span>` +
+              `</button>`
+            );
+          } else {
+            visibleChips.push(
+              `<button type="button" class="sense-chip is-normal" data-sense-key="${escapeHTML(it.key)}" title="点一下标记为已想出（变浅），其余未点项自动红底提示">` +
+                `<span>${escapeHTML(it.text)}</span>` +
+              `</button>`
+            );
+          }
+        }
+        if (visibleChips.length === 0) return '';
+        const posHtml = grp.pos ? `<span class="pos-pill">${escapeHTML(grp.pos)}</span>` : '';
+        return `<span class="pos-group">${posHtml}${visibleChips.join('')}</span>`;
+      }).filter(Boolean).join('');
+
+      if (!groupsHtml && hiddenKnownCount > 0) {
+        return phHtml ? `<div class="meaning-entry">${phHtml}</div>` : '';
+      }
+      return `<div class="meaning-entry">${phHtml}${groupsHtml}</div>`;
+    }).filter(Boolean).join('');
+
+    const expandFoldHtml = hiddenKnownCount > 0
+      ? `<button type="button" class="btn-expand-known" data-sense-action="expand-known">已隐去 ${hiddenKnownCount} 个熟义 · 点此查看</button>`
+      : '';
+
+    const footerHintHtml = (!hasAnyMark && total >= 2)
+      ? `<div class="meaning-hint-line">提示：轻点<strong>已想出</strong>的词义使其变浅（下次自动隐去），未想出的词义会自动<strong>红底加重</strong>重点提示</div>`
+      : (expandFoldHtml ? `<div class="meaning-hint-line">${expandFoldHtml}</div>` : '');
+
+    elDetailMeaningBox.innerHTML =
+      `<div class="meaning-toolbar">` +
+        `<div class="meaning-toolbar-left">` +
+          `<span class="meaning-box-title">词义自检</span>` +
+          statPillHtml +
+        `</div>` +
+        `<div class="meaning-toolbar-right">` +
+          `<button type="button" class="btn-sense-tool ${hideToggleActive}" data-sense-action="toggle-hide" title="开启后，下次翻开该词自动隐藏已想出的熟义">${hideToggleText}</button>` +
+          resetBtnHtml +
+        `</div>` +
+      `</div>` +
+      `<div class="meaning-entries-list">${entriesHtml || `<div class="meaning-entry">${expandFoldHtml}</div>`}</div>` +
+      ((entriesHtml && footerHintHtml) ? footerHintHtml : '');
+  }
+
   function renderRevealedDetail(wordObj, rec, currentItem, targetStreak) {
-    // 1. 原书左侧豆绿中文释义栏（含多音多义与词性胶囊）
-    elDetailMeaningBox.innerHTML = (wordObj.entries || [])
-      .map(entry => `
-        <div class="meaning-entry">
-          ${entry.phonetic ? `<span class="meaning-phonetic">${escapeHTML(entry.phonetic)}</span>` : ''}
-          <span class="meaning-zh">${formatMeaningWithPosPills(entry.meaning)}</span>
-        </div>
-      `)
-      .join('');
+    // 1. 原书左侧豆绿中文释义栏（支持多义点击变浅/隐藏 + 未想出红底重点提示）
+    renderMeaningBox(wordObj);
 
     // 2. 原书回形针词根家族条
     if (wordObj.rootGroup) {
@@ -1055,7 +1372,7 @@
     const labelStr = selectedMistakeDate === 'ALL'
       ? '全部历史错词'
       : (selectedMistakeDate === today ? '今日错词' : `${formatDatePillLabel(selectedMistakeDate)}错词`);
-    btnAll.textContent = `🌙 睡前重刷${labelStr}（${totalCount}）`;
+    btnAll.innerHTML = `${SVG_MOON_INLINE}睡前重刷${escapeHTML(labelStr)}（${totalCount}）`;
     btnPending.textContent = `仅刷睡前未过（${pendingTotal}）`;
 
     const q = (document.getElementById('mistakeSearchInput').value || '').trim().toLowerCase();
@@ -1083,7 +1400,7 @@
     }
 
     box.innerHTML = filtered.map(({ word, entry }) => {
-      const meaningText = (word.entries || []).map(e => e.meaning).join(' | ');
+      const meaningHtml = renderInlineMeaningHTML(word);
       const ph = (word.entries && word.entries[0] && word.entries[0].phonetic) || '';
       const unitCode = `Unit ${String(word.unit).padStart(2, '0')}`;
       const errBadges = [];
@@ -1105,7 +1422,7 @@
             <span class="badge badge-sage">${unitCode}</span>
             <span class="wl-word">${escapeHTML(word.word)}</span>
             <span class="wl-phonetic">${escapeHTML(ph)}</span>
-            <span class="wl-meaning">${escapeHTML(meaningText)}</span>
+            <span class="wl-meaning">${meaningHtml}</span>
           </div>
           <div class="wl-right" style="flex-wrap: wrap;">
             ${errBadges.join('')}
@@ -1221,7 +1538,7 @@
     const targetStreak = Math.max(2, Number(settings.masteryStreak) || 5);
     document.getElementById('unitDrawerList').innerHTML = uWords.map((w, idx) => {
       const rec = records[w.id];
-      const meaningText = (w.entries || []).map(e => e.meaning).join(' | ');
+      const meaningHtml = renderInlineMeaningHTML(w);
       const ph = (w.entries && w.entries[0] && w.entries[0].phonetic) || '';
       let statusBadge = '<span class="badge badge-stone">未学</span>';
       if (rec && rec.mastered) {
@@ -1235,7 +1552,7 @@
             <span class="unit-meta">#${String(idx + 1).padStart(2, '0')}</span>
             <span class="wl-word">${escapeHTML(w.word)}</span>
             <span class="wl-phonetic">${escapeHTML(ph)}</span>
-            <span class="wl-meaning">${escapeHTML(meaningText)}</span>
+            <span class="wl-meaning">${meaningHtml}</span>
           </div>
           <div class="wl-right">${statusBadge}</div>
         </div>
@@ -1345,6 +1662,23 @@
     return changed;
   }
 
+  function mergeRemoteSenses(remoteSenses) {
+    if (!remoteSenses || typeof remoteSenses !== 'object') return false;
+    let changed = false;
+    for (const [wid, rItem] of Object.entries(remoteSenses)) {
+      if (!rItem || typeof rItem !== 'object') continue;
+      const lItem = senseMarks[wid];
+      if (!lItem || (rItem.updatedAt || 0) > (lItem.updatedAt || 0)) {
+        senseMarks[wid] = rItem;
+        changed = true;
+      }
+    }
+    if (changed) {
+      saveJSON(STORAGE_KEY_SENSES, senseMarks);
+    }
+    return changed;
+  }
+
   function mergeRemoteRecords(remoteRecords) {
     if (!remoteRecords || typeof remoteRecords !== 'object') return false;
     let changed = false;
@@ -1395,6 +1729,7 @@
           const parsed = JSON.parse(fileObj.content);
           mergeRemoteRecords(parsed.records);
           mergeRemoteMistakes(parsed.dailyMistakes);
+          mergeRemoteSenses(parsed.senseMarks);
         }
         // 将合并后的最新记录回写云端
         await fetch(`https://api.github.com/gists/${gistId}`, {
@@ -1403,7 +1738,7 @@
           body: JSON.stringify({
             files: {
               [GIST_FILENAME]: {
-                content: JSON.stringify({ updatedAt: new Date().toISOString(), settings, records, dailyMistakes }, null, 2)
+                content: JSON.stringify({ updatedAt: new Date().toISOString(), settings, records, dailyMistakes, senseMarks }, null, 2)
               }
             }
           })
@@ -1418,7 +1753,7 @@
             public: false,
             files: {
               [GIST_FILENAME]: {
-                content: JSON.stringify({ updatedAt: new Date().toISOString(), settings, records, dailyMistakes }, null, 2)
+                content: JSON.stringify({ updatedAt: new Date().toISOString(), settings, records, dailyMistakes, senseMarks }, null, 2)
               }
             }
           })
@@ -1452,6 +1787,8 @@
   function syncSettingsForm() {
     document.getElementById('inputDailyLimit').value = settings.dailyNewLimit;
     document.getElementById('selectMasteryStreak').value = String(settings.masteryStreak);
+    const elHideKnown = document.getElementById('chkHideKnownSenses');
+    if (elHideKnown) elHideKnown.checked = !!settings.hideKnownSenses;
     document.getElementById('chkShowPhoneticFront').checked = !!settings.showPhoneticFront;
     const elAutoPlayNext = document.getElementById('chkAutoPlayOnNext');
     if (elAutoPlayNext) elAutoPlayNext.checked = !!settings.autoPlayOnNext;
@@ -1569,6 +1906,45 @@
     });
   });
 
+  // 释义栏多义词义项点击交互（事件委托：点选义项变浅/标红、切换自动隐去熟义、展开已隐熟义、重置本词）
+  elDetailMeaningBox.addEventListener('click', (e) => {
+    const chip = e.target.closest('.sense-chip[data-sense-key]');
+    if (chip) {
+      e.stopPropagation();
+      if (!sessionQueue.length) return;
+      const wordObj = WORD_MAP.get(sessionQueue[0].id);
+      if (!wordObj) return;
+      toggleSenseMark(wordObj, chip.getAttribute('data-sense-key'));
+      renderMeaningBox(wordObj);
+      return;
+    }
+
+    const actionBtn = e.target.closest('[data-sense-action]');
+    if (actionBtn) {
+      e.stopPropagation();
+      if (!sessionQueue.length) return;
+      const wordObj = WORD_MAP.get(sessionQueue[0].id);
+      if (!wordObj) return;
+      const act = actionBtn.getAttribute('data-sense-action');
+      if (act === 'toggle-hide') {
+        settings.hideKnownSenses = !settings.hideKnownSenses;
+        saveJSON(STORAGE_KEY_SETTINGS, settings);
+        if (settings.hideKnownSenses) {
+          prepareSenseRevealSnapshot(wordObj.id, true);
+        } else {
+          cardExpandKnown = true;
+        }
+        renderMeaningBox(wordObj);
+      } else if (act === 'expand-known') {
+        cardExpandKnown = true;
+        renderMeaningBox(wordObj);
+      } else if (act === 'reset') {
+        resetWordSenseMarks(wordObj);
+        renderMeaningBox(wordObj);
+      }
+    }
+  });
+
   elBtnPlayAudio.addEventListener('click', (e) => {
     e.stopPropagation();
     if (!sessionQueue.length) return;
@@ -1655,6 +2031,11 @@
     updateGlobalStats();
   });
 
+  document.getElementById('chkHideKnownSenses').addEventListener('change', (e) => {
+    settings.hideKnownSenses = !!e.target.checked;
+    saveJSON(STORAGE_KEY_SETTINGS, settings);
+  });
+
   document.getElementById('chkShowPhoneticFront').addEventListener('change', (e) => {
     settings.showPhoneticFront = !!e.target.checked;
     saveJSON(STORAGE_KEY_SETTINGS, settings);
@@ -1683,7 +2064,8 @@
       settings,
       records,
       dailyLog,
-      dailyMistakes
+      dailyMistakes,
+      senseMarks
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -1710,6 +2092,10 @@
         if (data.dailyMistakes && typeof data.dailyMistakes === 'object') {
           dailyMistakes = data.dailyMistakes;
           saveJSON(STORAGE_KEY_MISTAKES, dailyMistakes);
+        }
+        if (data.senseMarks && typeof data.senseMarks === 'object') {
+          senseMarks = data.senseMarks;
+          saveJSON(STORAGE_KEY_SENSES, senseMarks);
         }
         if (data.settings && typeof data.settings === 'object') {
           Object.assign(settings, data.settings);
