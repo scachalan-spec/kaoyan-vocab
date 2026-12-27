@@ -455,18 +455,19 @@
   let activeAudio = null;
   function speakWord(word) {
     if (!word) return;
+    const speakTarget = String(word).split('/')[0].trim();
     try {
       if (activeAudio) {
         activeAudio.pause();
         activeAudio = null;
       }
       // 优先尝试有道在线真实现代词典语音，失败自动回退本地浏览器 SpeechSynthesis
-      const audio = new Audio(`https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(word)}&type=1`);
+      const audio = new Audio(`https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(speakTarget)}&type=1`);
       activeAudio = audio;
       audio.play().catch(() => {
         if ('speechSynthesis' in window) {
           window.speechSynthesis.cancel();
-          const utter = new SpeechSynthesisUtterance(word);
+          const utter = new SpeechSynthesisUtterance(speakTarget);
           utter.lang = 'en-GB';
           utter.rate = 0.95;
           window.speechSynthesis.speak(utter);
@@ -475,7 +476,7 @@
     } catch (_) {
       if ('speechSynthesis' in window) {
         window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(word);
+        const utter = new SpeechSynthesisUtterance(speakTarget);
         utter.lang = 'en-GB';
         window.speechSynthesis.speak(utter);
       }
@@ -494,14 +495,21 @@
   function highlightExamSentence(sentence, baseWord) {
     const safe = escapeHTML(sentence);
     if (!baseWord) return safe;
-    // 匹配词根词干的常见屈折变化（如 precede -> precedes/preceded/preceding, refer -> referred）
-    const stem = baseWord.length > 4 && baseWord.endsWith('e')
-      ? baseWord.slice(0, -1)
-      : baseWord.length > 4 && baseWord.endsWith('y')
-        ? baseWord.slice(0, -1)
-        : baseWord;
-    const escapedStem = stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp(`\\b(${escapedStem}[a-zA-Z]{0,5})\\b`, 'gi');
+    // 兼容斜杠双拼写词（如 artefact/artifact）及常见屈折变化
+    const stems = String(baseWord)
+      .split('/')
+      .map(s => s.trim())
+      .filter(Boolean)
+      .map(w => {
+        const stem = w.length > 4 && w.endsWith('e')
+          ? w.slice(0, -1)
+          : w.length > 4 && w.endsWith('y')
+            ? w.slice(0, -1)
+            : w;
+        return stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      });
+    if (!stems.length) return safe;
+    const regex = new RegExp(`\\b((?:${stems.join('|')})[a-zA-Z]{0,5})\\b`, 'gi');
     return safe.replace(regex, '<span class="exam-hl">$1</span>');
   }
 
